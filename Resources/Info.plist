@@ -7,8 +7,8 @@
 <key>CFBundleIdentifier</key><string>app.aicommandcenter.desktop</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
-<key>CFBundleShortVersionString</key><string>0.7.26</string>
-<key>CFBundleVersion</key><string>49</string>
+<key>CFBundleShortVersionString</key><string>0.7.29</string>
+<key>CFBundleVersion</key><string>52</string>
 <key>CFBundleIconFile</key><string>Buro</string>
 <key>UTExportedTypeDeclarations</key><array><dict>
 <key>UTTypeIdentifier</key><string>app.aicommandcenter.desktop.agent</string>

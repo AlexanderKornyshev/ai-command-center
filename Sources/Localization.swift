@@ -1,9 +1,9 @@
 import Foundation
 import SwiftUI
 
-/// Языки интерфейса: десять самых распространённых в мире плюс болгарский.
+/// Available interface languages.
 enum AppLanguage: String, CaseIterable, Identifiable {
-    case ru, en, zh, hi, es, ar, fr, bn, pt, ur, bg
+    case ru, en, zh, hi, es, ar, fr, bn, pt, ur, bg, uk
     var id: String { rawValue }
     /// Название языка на нём самом — так его находит тот, кто не читает текущий язык интерфейса.
     var title: String {
@@ -19,6 +19,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         case .pt: return "Português"
         case .ur: return "اردو"
         case .bg: return "Български"
+        case .uk: return "Українська"
         }
     }
     var locale: Locale {
@@ -35,6 +36,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         case .pt: return Locale(identifier:"pt_BR")
         case .ur: return Locale(identifier:"ur_PK@numbers=latn")
         case .bg: return Locale(identifier:"bg_BG")
+        case .uk: return Locale(identifier:"uk_UA")
         }
     }
     /// Арабский и урду читают справа налево: SwiftUI разворачивает раскладку сам, если сообщить направление.
@@ -57,6 +59,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         case .pt: return translationsPT
         case .ur: return translationsUR
         case .bg: return translationsBG
+        case .uk: return translationsUK
         }
     }
 }

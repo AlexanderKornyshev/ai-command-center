@@ -1,6 +1,6 @@
 # AI Command Center
 
-[English](README.md) · [Русский](README.ru.md) · [Български](README.bg.md) · [Español](README.es.md) · [Français](README.fr.md) · [Português](README.pt.md) · [中文](README.zh.md) · [हिन्दी](README.hi.md) · [العربية](README.ar.md) · [বাংলা](README.bn.md) · [اردو](README.ur.md)
+[English](README.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [Български](README.bg.md) · [Español](README.es.md) · [Français](README.fr.md) · [Português](README.pt.md) · [中文](README.zh.md) · [हिन्दी](README.hi.md) · [العربية](README.ar.md) · [বাংলা](README.bn.md) · [اردو](README.ur.md)
 
 适用于 macOS 的本地项目看板。在项目目录中运行 Codex CLI 或 Claude Code，并在手机上查看任务和审批请求。
 

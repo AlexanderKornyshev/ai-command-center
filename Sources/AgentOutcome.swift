@@ -12,7 +12,7 @@ struct AgentOutcome {
         handoff = first == "[HANDOFF:DEVELOPMENT]"
         let marked = first == "[BLOCKED]"
         let heading = first.replacingOccurrences(of:"’",with:"'").replacingOccurrences(of:"**",with:"").lowercased()
-        blocked = marked || heading.firstMatch(of:/^(?:(?:я |сам |самостоятельно )?(?:сделать |выполнить )?не могу (?:выполнить|сделать|опубликовать|продолжить|отправить)|сам сделать не могу|публикация в этом запуске не выполнена|i (?:cannot|can't|am unable to) (?:complete|perform|publish|push|proceed|execute)\b)/) != nil
+        blocked = marked || heading.firstMatch(of:/^(?:(?:я |сам |самостоятельно )?(?:сделать |выполнить )?не могу (?:выполнить|сделать|опубликовать|продолжить|отправить)|сам сделать не могу|публикация в этом запуске не выполнена|(?:я )?не можу (?:виконати|зробити|опублікувати|продовжити|надіслати)\b|i (?:cannot|can't|am unable to) (?:complete|perform|publish|push|proceed|execute)\b)/) != nil
         body = handoff || marked ? (lines.count == 2 ? String(lines[1]).trim : "") : text.trim
     }
 }

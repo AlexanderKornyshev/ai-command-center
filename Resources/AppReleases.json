@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.7.29",
+    "build": "52",
+    "publishedOn": "2026-12-02",
+    "changes": [
+      "Added a Ukrainian desktop interface, project overview and installation guide."
+    ]
+  },
+  {
     "version": "0.7.26",
     "build": "49",
     "publishedOn": "2026-12-02",

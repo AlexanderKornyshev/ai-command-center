@@ -1,6 +1,6 @@
 # AI Command Center
 
-[English](README.md) · [Русский](README.ru.md) · [Български](README.bg.md) · [Español](README.es.md) · [Français](README.fr.md) · [Português](README.pt.md) · [中文](README.zh.md) · [हिन्दी](README.hi.md) · [العربية](README.ar.md) · [বাংলা](README.bn.md) · [اردو](README.ur.md)
+[English](README.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [Български](README.bg.md) · [Español](README.es.md) · [Français](README.fr.md) · [Português](README.pt.md) · [中文](README.zh.md) · [हिन्दी](README.hi.md) · [العربية](README.ar.md) · [বাংলা](README.bn.md) · [اردو](README.ur.md)
 
 macOS-এর জন্য স্থানীয় প্রজেক্ট বোর্ড। প্রজেক্ট ফোল্ডারে Codex CLI বা Claude Code চালান এবং ফোন থেকে কাজ ও অনুমতির অনুরোধ দেখুন।
 

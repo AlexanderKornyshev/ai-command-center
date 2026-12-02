@@ -1,6 +1,6 @@
 # AI Command Center
 
-[English](README.md) · [Русский](README.ru.md) · [Български](README.bg.md) · [Español](README.es.md) · [Français](README.fr.md) · [Português](README.pt.md) · [中文](README.zh.md) · [हिन्दी](README.hi.md) · [العربية](README.ar.md) · [বাংলা](README.bn.md) · [اردو](README.ur.md)
+[English](README.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [Български](README.bg.md) · [Español](README.es.md) · [Français](README.fr.md) · [Português](README.pt.md) · [中文](README.zh.md) · [हिन्दी](README.hi.md) · [العربية](README.ar.md) · [বাংলা](README.bn.md) · [اردو](README.ur.md)
 
 A local project board for macOS. Run Codex CLI or Claude Code in a project folder, review work and approvals, and use your board from a phone.
 

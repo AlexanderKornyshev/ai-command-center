@@ -46,6 +46,8 @@ import Foundation
         let failure = restored.workingCard(blocked.id)!
         precondition(failure.lastRunSucceeded == false && failure.stage == .inbox)
         precondition(restored.workingCard(child.id)?.lastRunSucceeded == true)
+        precondition(AgentOutcome("Я не можу виконати це доручення.").blocked)
+        precondition(!AgentOutcome("У повідомленні є слова «не можу виконати».").blocked)
         precondition(AgentOutcome("[BLOCKED]\nMissing access").blocked)
         precondition(!AgentOutcome("The file contains the text ‘I cannot complete’.").blocked)
         print("PASS developer handoff, originating task status, inherited documents, blocked outcome and persistence")

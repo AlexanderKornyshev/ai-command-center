@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.29 (build 52) · 2026-12-02
+
+- Added a Ukrainian desktop interface and Ukrainian setup and project guides.
+
 ## 0.7.26 (build 49) · 2026-12-02
 
 - Initial public source release. Manage projects on a Mac, run Codex CLI or Claude Code, and pass an implementation request from a read-only architect to a developer. Blocked requests remain unsuccessful. Includes Android 0.7.2 (build 25), Wi-Fi access and a self-hosted relay with no preconfigured endpoint. English is the default, with installation guides in eleven languages.
