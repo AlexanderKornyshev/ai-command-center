@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+import pathlib
+import re
+import sys
+
+subject = next((line.strip() for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line.strip() and not line.startswith("#")), "")
+if not re.search(r"[A-Za-z]", subject) or re.search(r"[А-Яа-я]", subject):
+    sys.exit("Use an English commit subject for the public changelog.")

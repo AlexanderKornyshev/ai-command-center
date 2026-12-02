@@ -1,0 +1,29 @@
+{
+  "format": "buro-agent",
+  "version": 1,
+  "app": "0.7.10",
+  "agent": {
+    "name": "Reviewer",
+    "agent": "Ada",
+    "kind": "custom",
+    "portrait": "ada",
+    "tileRGB": 6187689,
+    "team": "single",
+    "defaultEngine": "Claude Code",
+    "modelDefaults": {
+      "Claude Code": {
+        "model": "opus",
+        "effort": "high"
+      }
+    },
+    "approvalPolicies": {
+      "Claude Code": "on-request",
+      "Codex": "never"
+    },
+    "rules": "Review the actual change against the owner’s request and acceptance criteria. Report defects with locations, check regressions and explain what was verified.",
+    "prompts": {
+      "template": "Project {{project}}. Role {{area}}. Agent {{agent}}.\n{{rules}}\n{{mode}}\nTask {{reference}}: {{title}}\n{{detail}}\n{{documents}}\n{{history}}\n{{command}}",
+      "single": "Review the actual change against the owner’s request and acceptance criteria. Report defects with locations, check regressions and explain what was verified."
+    }
+  }
+}

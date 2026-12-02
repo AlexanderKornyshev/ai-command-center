@@ -1,0 +1,10 @@
+[
+  {
+    "version": "0.7.26",
+    "build": "49",
+    "publishedOn": "2026-12-02",
+    "changes": [
+      "Initial public source release with an English default, developer handoffs and a self-hosted relay."
+    ]
+  }
+]

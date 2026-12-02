@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+}
+
+android {
+    namespace 'local.dmitry.buro'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        applicationId 'local.dmitry.buro'
+        minSdk 24
+        targetSdk 35
+        versionCode 25
+        versionName '0.7.2'
+    }
+
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('phone-assets'))
+}
+
+def copyPhoneAssets = tasks.register('copyPhoneAssets', Sync) {
+    from('../Resources/Mobile')
+    from('../Resources/Portraits') {
+        include '*.jpg'
+        into 'portrait'
+    }
+    into(layout.buildDirectory.dir('phone-assets'))
+}
+tasks.named('preBuild').configure { dependsOn(copyPhoneAssets) }
+
+dependencies {
+    implementation 'androidx.activity:activity:1.9.3'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+}
+
+android.applicationVariants.configureEach { variant ->
+    variant.outputs.configureEach {
+        outputFileName = "Buro-${variant.versionName}-${variant.buildType.name}.apk"
+    }
+}

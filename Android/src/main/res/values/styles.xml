@@ -1,0 +1,8 @@
+<resources>
+    <style name="BuroBase" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#09111a</item>
+        <item name="android:statusBarColor">#09111a</item>
+        <item name="android:navigationBarColor">#09111a</item>
+    </style>
+    <style name="BuroTheme" parent="BuroBase" />
+</resources>

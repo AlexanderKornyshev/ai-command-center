@@ -1,0 +1,18 @@
+http:
+  routers:
+    buro-relay:
+      entryPoints: [websecure]
+      rule: Host(`relay.example.com`)
+      service: buro-relay
+      middlewares: [buro-relay-headers]
+      tls:
+        certResolver: letsencrypt
+  middlewares:
+    buro-relay-headers:
+      headers:
+        stsSeconds: 31536000
+  services:
+    buro-relay:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:18080

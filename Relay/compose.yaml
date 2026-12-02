@@ -1,0 +1,22 @@
+name: buro-relay
+
+services:
+  relay:
+    build: .
+    image: buro-relay:1.0.0
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - relay-data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  relay-data:

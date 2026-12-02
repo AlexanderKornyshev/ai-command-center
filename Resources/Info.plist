@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>AI - Command Center</string>
+<key>CFBundleDisplayName</key><string>AI - Command Center</string>
+<key>CFBundleExecutable</key><string>Buro</string>
+<key>CFBundleIdentifier</key><string>app.aicommandcenter.desktop</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleShortVersionString</key><string>0.7.26</string>
+<key>CFBundleVersion</key><string>49</string>
+<key>CFBundleIconFile</key><string>Buro</string>
+<key>UTExportedTypeDeclarations</key><array><dict>
+<key>UTTypeIdentifier</key><string>app.aicommandcenter.desktop.agent</string>
+<key>UTTypeConformsTo</key><array><string>public.data</string></array>
+<key>UTTypeDescription</key><string>AI Command Center agent</string>
+</dict><dict>
+<key>UTTypeIdentifier</key><string>app.aicommandcenter.desktop.agent-file</string>
+<key>UTTypeConformsTo</key><array><string>public.json</string></array>
+<key>UTTypeDescription</key><string>AI Command Center agent settings</string>
+<key>UTTypeTagSpecification</key><dict>
+<key>public.filename-extension</key><array><string>aiagent</string><string>buroagent</string></array>
+</dict>
+</dict></array>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Use the microphone to dictate tasks and messages.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Transcribe dictated tasks into editable text before starting an agent.</string>
+</dict></plist>

@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Prepare an English changelog entry before Git freezes the commit tree."""
+import os
+import pathlib
+import plistlib
+import re
+import subprocess
+import sys
+import datetime
+from zoneinfo import ZoneInfo
+
+def git(*args):
+    return subprocess.check_output(["git", *args])
+
+changed = git("diff", "--cached", "--name-only", "-z").decode().split("\0")
+if not any(name and name != "CHANGELOG.md" for name in changed) or "CHANGELOG.md" in changed:
+    sys.exit(0)
+paths = [path for path in changed if path]
+components = {
+    "Android": "the Android client", "Relay": "the self-hosted relay", "Tests": "automated checks",
+    "Resources": "application resources", "tools": "release tooling", ".github": "repository checks",
+    ".githooks": "commit hooks"
+}
+names = []
+for path in paths:
+    first = path.split("/")[0]
+    name = components.get(first, pathlib.Path(path).stem if first == "Sources" else path)
+    if name not in names:
+        names.append(name)
+subject = os.environ.get("COMMAND_CENTER_RELEASE_NOTE") or "Update " + ", ".join(names)
+if not re.search(r"[A-Za-z]",subject) or re.search(r"[А-Яа-я\r\n]",subject):
+    sys.exit("Provide a single-line English release note.")
+if subprocess.run(["git","diff","--quiet","--","CHANGELOG.md"]).returncode:
+    sys.exit("Stage or save the existing changelog edits first.")
+meta = plistlib.loads(git("show", ":Resources/Info.plist"))
+path = pathlib.Path("CHANGELOG.md")
+lines = path.read_text().splitlines()
+heading = f"## {meta['CFBundleShortVersionString']} (build {meta['CFBundleVersion']})"
+index = next((i for i,line in enumerate(lines) if line.startswith(heading+" · ")), None)
+if index is None:
+    date = datetime.datetime.now(ZoneInfo("Europe/Moscow")).date()
+    lines[2:2] = [f"{heading} · {date}", "", "- "+subject, ""]
+else:
+    lines.insert(index+2, "- "+subject)
+path.write_text("\n".join(lines).rstrip()+"\n")
+subprocess.run(["git","add","--","CHANGELOG.md"],check=True)

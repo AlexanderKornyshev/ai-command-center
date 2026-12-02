@@ -1,0 +1,17 @@
+# AI Command Center
+
+[English](README.md) · [Русский](README.ru.md) · [Български](README.bg.md) · [Español](README.es.md) · [Français](README.fr.md) · [Português](README.pt.md) · [中文](README.zh.md) · [हिन्दी](README.hi.md) · [العربية](README.ar.md) · [বাংলা](README.bn.md) · [اردو](README.ur.md)
+
+A local project board for macOS. Run Codex CLI or Claude Code in a project folder, review work and approvals, and use your board from a phone.
+
+[Installation](INSTALL.md) · [Android & Relay](INSTALL.md#android) · [Changelog](CHANGELOG.md)
+
+© 2026 Дмитрий Новиков (Dmitry Novikov). The Apache License 2.0 covers the code and the included images. [Apache-2.0](LICENSE)
+
+## Working with agents
+
+Choose a project folder, add a task and assign an agent. The architect can hand an implementation brief and its attachments to a developer in the same project. The developer runs with their configured permissions. A blocked request keeps its reason in the task history. Switch the desktop interface language in Settings.
+
+## Contributing
+
+Run `git config core.hooksPath .githooks` after cloning. Use an English commit subject. The hook drafts an English entry from the staged changes. Set COMMAND_CENTER_RELEASE_NOTE to supply a more specific description, or stage your own entry in CHANGELOG.md. The release-notes check verifies each pushed commit. To check a source release on a Mac with the dependencies from INSTALL.md, run `tools/verify.sh`; Gradle needs its Android dependencies cached for offline verification.

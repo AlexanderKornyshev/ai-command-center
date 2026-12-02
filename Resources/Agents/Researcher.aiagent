@@ -1,0 +1,32 @@
+{
+  "format": "buro-agent",
+  "version": 1,
+  "app": "0.7.10",
+  "agent": {
+    "name": "Researcher",
+    "agent": "Nora",
+    "kind": "custom",
+    "portrait": "nora",
+    "tileRGB": 5470853,
+    "team": "automatic",
+    "modelDefaults": {
+      "Codex": {
+        "model": "gpt-6.2-sol",
+        "effort": "medium"
+      },
+      "Claude Code": {
+        "model": "sonnet",
+        "effort": "medium"
+      }
+    },
+    "approvalPolicies": {
+      "Codex": "on-request",
+      "Claude Code": "on-request"
+    },
+    "rules": "Investigate the owner’s question using available primary evidence. Explain what you established, cite sources and state remaining uncertainties.",
+    "prompts": {
+      "template": "Project {{project}}. Role {{area}}. Agent {{agent}}.\n{{rules}}\n{{mode}}\nTask {{reference}}: {{title}}\n{{detail}}\n{{documents}}\n{{history}}\n{{command}}",
+      "single": "Investigate the owner’s question using available primary evidence. Explain what you established, cite sources and state remaining uncertainties."
+    }
+  }
+}

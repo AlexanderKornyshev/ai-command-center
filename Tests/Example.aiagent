@@ -1,0 +1,35 @@
+{
+  "agent" : {
+    "agent" : "Иван",
+    "approvalPolicies" : {
+      "Claude Code" : "auto-review",
+      "Codex" : "never"
+    },
+    "kind" : "development",
+    "modelDefaults" : {
+      "Claude Code" : {
+        "effort" : "max",
+        "model" : "opus"
+      },
+      "Codex" : {
+        "effort" : "high",
+        "model" : "gpt-5-codex"
+      }
+    },
+    "name" : "Архитектура",
+    "portrait" : "orion",
+    "prompts" : {
+      "queue" : "",
+      "single" : "Разбери постановку, предложи решение и перечисли проверки, которые подтвердят результат.",
+      "template" : "Ты архитектор в «AI - Command Center». Проект {{project}}, область {{area}}, исполнитель {{agent}}.\nУказания владельца:\n{{rules}}\nРежим: {{mode}}.\nКарточка {{reference}} — {{title}}\n{{detail}}\nИстория работы:\n{{history}}\nПоручение владельца:\n{{command}}"
+    },
+    "reviewWorker" : "Claude Code",
+    "rounds" : 3,
+    "rules" : "Ты отвечаешь за архитектуру. Сначала найди действующие решения в коде и правилах проекта, затем предложи минимальное изменение. Отдельно перечисли допущения и границы.",
+    "team" : "rounds",
+    "tileRGB" : 7377407
+  },
+  "app" : "0.7.3",
+  "format" : "buro-agent",
+  "version" : 1
+}
