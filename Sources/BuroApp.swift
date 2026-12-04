@@ -1,3 +1,4 @@
+// Modified for the fork: optional shared project metadata.
 import SwiftUI
 import AppKit
 
@@ -53,6 +54,12 @@ struct BuroApp: App {
     var body: some Scene {
         Window("AI - Command Center",id:"desk") {
             Desk(store:store,agents:AppDelegate.agents).preferredColorScheme(theme.theme.colorScheme)
+                .task {
+                    while !Task.isCancelled {
+                        SharedDesk.tick(store,AppDelegate.agents)
+                        do { try await Task.sleep(for:.seconds(6)) } catch { return }
+                    }
+                }
                 .navigationSubtitle(AppVersion.current?.label ?? "")
                 .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)) { _ in store.flushDrafts() }
                 .buroLanguage(language.language).tint(Color.pine)

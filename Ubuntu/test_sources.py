@@ -1,0 +1,36 @@
+import unittest
+import sys
+from pathlib import Path
+from sources import attach,apply,snapshot,ident,valid
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'Resources'))
+from exchange import merge
+
+class Sources(unittest.TestCase):
+    def test_link(self):
+        self.assertTrue(valid('https://github.com/user/project/issues/1'))
+        self.assertFalse(valid('https://github.com.example.com/user/project/issues/1'))
+    def test_refresh(self):
+        projects,cards={},{}
+        item=dict(url='https://github.com/user/project/issues/1',title='Issue')
+        k,=attach([item],projects,cards,'')
+        cards[k]['draft']='Keep this draft'
+        cards[k]['title']='Local title'
+        item.update(title='Remote title',state='closed')
+        attach([item],projects,cards,'')
+        self.assertEqual(len(cards),1)
+        self.assertEqual(cards[k]['title'],'Local title')
+        self.assertEqual(cards[k]['source_state'],'closed')
+        rows=snapshot(projects,cards)
+        self.assertNotIn('Keep this draft',str(rows))
+        rows['c'+k[5:]]['star']='1'
+        apply(rows,projects,cards,'')
+        self.assertTrue(cards[k]['star'])
+        self.assertEqual(cards[k]['draft'],'Keep this draft')
+    def test_conflict(self):
+        k='c'+ident('test')
+        base={k:dict(title="base",star="0")}
+        left={k:dict(title="first",star="0")}
+        right={k:dict(title="second",star="1")}
+        result=merge(left,base,right)
+        self.assertEqual(result['rows'][k],dict(title='first',star='1'))
+        self.assertEqual(result['conflicts'][0]['local'],'second')

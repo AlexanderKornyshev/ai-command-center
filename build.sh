@@ -21,7 +21,7 @@ png=Path(sys.argv[1]).read_bytes()
 chunk=b'ic10'+struct.pack('>I',len(png)+8)+png
 Path(sys.argv[2]).write_bytes(b'icns'+struct.pack('>I',len(chunk)+8)+chunk)
 PY
-cp Resources/ReviewAgents{,RU}.json "$app/Contents/Resources/"
+cp Resources/exchange.py Resources/ReviewAgents{,RU}.json "$app/Contents/Resources/"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier app.aicommandcenter.lab" "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

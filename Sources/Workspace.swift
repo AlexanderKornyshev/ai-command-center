@@ -151,6 +151,7 @@ struct Card: Identifiable, Codable, Equatable {
     var project: UUID
     var area: UUID
     var title: String
+    var sharedUbuntuAnswer: String?
     var hasCustomTitle: Bool?
     var detail = ""
     var reference = ""

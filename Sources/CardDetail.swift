@@ -1,7 +1,9 @@
+// Modified for the fork: link and last shared response.
 import SwiftUI
 import AppKit
 
 struct CardDetail: View {
+    @ViewState private var showSharedAnswer=false
     @ObservedObject var store:Workspace
     @ObservedObject var agents:Agents
     @ObservedObject var voice:Voice
@@ -172,6 +174,15 @@ struct CardDetail: View {
         VStack(alignment:.leading,spacing:10) {
             HStack(spacing:8) {
                 if let area { Portrait(key:area.photo,size:30); Text(area.agent).fontWeight(.semibold) }
+                if let url=SharedDesk.link(card.source) {
+                    Link("Источник ↗",destination:url)
+                }
+                if let reply=card.sharedUbuntuAnswer, !reply.isEmpty {
+                    Button("Ответ Ubuntu") { showSharedAnswer = true }
+                        .popover(isPresented:$showSharedAnswer) {
+                            ScrollView { Text(reply).textSelection(.enabled).padding() }.frame(width:500,height:380)
+                        }
+                }
                 if !card.reference.isEmpty {
                     Text(card.reference).font(.system(size:15,weight:.medium,design:.monospaced)).foregroundStyle(Color.pine)
                 }
