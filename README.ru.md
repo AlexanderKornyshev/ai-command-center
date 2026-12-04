@@ -6,4 +6,6 @@
 
 [Установка](INSTALL.ru.md) · [Android & Relay](INSTALL.ru.md#android) · [Changelog](CHANGELOG.md) · [Поддержка и сообщество](https://t.me/AICommandCenter)
 
+![Доска AI Command Center с открытой задачей](Resources/Screenshot.png)
+
 © 2026 Дмитрий Новиков (Dmitry Novikov). Лицензия Apache 2.0 распространяется на код и включённые изображения. [Apache-2.0](LICENSE)

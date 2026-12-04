@@ -6,4 +6,6 @@ Quadro local de projetos para macOS. Execute o Codex CLI ou o Claude Code na pas
 
 [Instalação](INSTALL.pt.md) · [Android & Relay](INSTALL.pt.md#android) · [Changelog](CHANGELOG.md) · [Comunidade e suporte](https://t.me/AICommandCenter)
 
+![O quadro do AI Command Center com uma tarefa aberta](Resources/Screenshot.png)
+
 © 2026 Дмитрий Новиков (Dmitry Novikov). A licença Apache 2.0 abrange o código e as imagens incluídas. [Apache-2.0](LICENSE)

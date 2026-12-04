@@ -6,4 +6,6 @@ macOS کے لیے مقامی پروجیکٹ بورڈ۔ پروجیکٹ فولڈر
 
 [تنصیب](INSTALL.ur.md) · [Android & Relay](INSTALL.ur.md#android) · [Changelog](CHANGELOG.md) · [کمیونٹی اور سپورٹ](https://t.me/AICommandCenter)
 
+![کھلے ہوئے کام کے ساتھ AI Command Center بورڈ](Resources/Screenshot.png)
+
 © 2026 Дмитрий Новиков (Dmitry Novikov). کوڈ اور شامل تصاویر پر Apache 2.0 لائسنس لاگو ہے۔ [Apache-2.0](LICENSE)

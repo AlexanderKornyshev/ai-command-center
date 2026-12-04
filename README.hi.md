@@ -6,4 +6,6 @@ macOS के लिए स्थानीय प्रोजेक्ट बो�
 
 [इंस्टॉलेशन](INSTALL.hi.md) · [Android & Relay](INSTALL.hi.md#android) · [Changelog](CHANGELOG.md) · [समुदाय और सहायता](https://t.me/AICommandCenter)
 
+![खुले हुए कार्य के साथ AI Command Center बोर्ड](Resources/Screenshot.png)
+
 © 2026 Дмитрий Новиков (Dmitry Novikov). कोड और शामिल चित्र Apache 2.0 लाइसेंस के अंतर्गत हैं। [Apache-2.0](LICENSE)

@@ -6,4 +6,6 @@ macOS-এর জন্য স্থানীয় প্রজেক্ট ব�
 
 [ইনস্টলেশন](INSTALL.bn.md) · [Android & Relay](INSTALL.bn.md#android) · [Changelog](CHANGELOG.md) · [কমিউনিটি ও সহায়তা](https://t.me/AICommandCenter)
 
+![খোলা কাজসহ AI Command Center বোর্ড](Resources/Screenshot.png)
+
 © 2026 Дмитрий Новиков (Dmitry Novikov). কোড এবং অন্তর্ভুক্ত ছবিগুলি Apache 2.0 লাইসেন্সের আওতায় রয়েছে। [Apache-2.0](LICENSE)

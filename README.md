@@ -6,6 +6,8 @@ A local project board for macOS. Run Codex CLI or Claude Code in a project folde
 
 [Installation](INSTALL.md) · [Android & Relay](INSTALL.md#android) · [Changelog](CHANGELOG.md) · [Community & support](https://t.me/AICommandCenter)
 
+![The AI Command Center board with an open task](Resources/Screenshot.png)
+
 © 2026 Дмитрий Новиков (Dmitry Novikov). The Apache License 2.0 covers the code and the included images. [Apache-2.0](LICENSE)
 
 ## Working with agents

@@ -6,4 +6,6 @@ Tableau de projets local pour macOS. Lancez Codex CLI ou Claude Code dans le dos
 
 [Installation](INSTALL.fr.md) · [Android & Relay](INSTALL.fr.md#android) · [Changelog](CHANGELOG.md) · [Communauté et assistance](https://t.me/AICommandCenter)
 
+![Le tableau d’AI Command Center avec une tâche ouverte](Resources/Screenshot.png)
+
 © 2026 Дмитрий Новиков (Dmitry Novikov). La licence Apache 2.0 couvre le code et les images fournies. [Apache-2.0](LICENSE)

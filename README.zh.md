@@ -6,4 +6,6 @@
 
 [安装](INSTALL.zh.md) · [Android & Relay](INSTALL.zh.md#android) · [Changelog](CHANGELOG.md) · [社区与支持](https://t.me/AICommandCenter)
 
+![打开任务的 AI Command Center 看板](Resources/Screenshot.png)
+
 © 2026 Дмитрий Новиков (Dmitry Novikov). 代码和随附图片均采用 Apache 2.0 许可证。 [Apache-2.0](LICENSE)

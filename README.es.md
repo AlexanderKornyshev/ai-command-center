@@ -6,4 +6,6 @@ Tablero local de proyectos para macOS. Ejecuta Codex CLI o Claude Code en la car
 
 [Instalación](INSTALL.es.md) · [Android & Relay](INSTALL.es.md#android) · [Changelog](CHANGELOG.md) · [Comunidad y soporte](https://t.me/AICommandCenter)
 
+![El tablero de AI Command Center con una tarea abierta](Resources/Screenshot.png)
+
 © 2026 Дмитрий Новиков (Dmitry Novikov). La licencia Apache 2.0 cubre el código y las imágenes incluidas. [Apache-2.0](LICENSE)

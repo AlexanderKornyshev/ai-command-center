@@ -6,4 +6,6 @@
 
 [التثبيت](INSTALL.ar.md) · [Android & Relay](INSTALL.ar.md#android) · [Changelog](CHANGELOG.md) · [المجتمع والدعم](https://t.me/AICommandCenter)
 
+![لوحة AI Command Center مع مهمة مفتوحة](Resources/Screenshot.png)
+
 © 2026 Дмитрий Новиков (Dmitry Novikov). يشمل ترخيص Apache 2.0 الشيفرة والصور المرفقة. [Apache-2.0](LICENSE)
