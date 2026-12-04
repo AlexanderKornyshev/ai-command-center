@@ -51,10 +51,12 @@ def login(engine, folder, env):
         raise ValueError("Нужен штатный вход по подписке в " + engine)
 
 
-def command(engine, roles, schema, folder):
+def command(engine, roles, schema, folder, options):
     if engine == "Codex":
         args = ["codex","-a","never","exec","--ignore-user-config","--ephemeral",
                 "--skip-git-repo-check","--sandbox","read-only","-c",'web_search="disabled"',"--json"]
+        if options.get("effort") in ("low","medium","high"):
+            args+=["-c",'model_reasoning_effort="'+options["effort"]+'"']
         for flag in ["shell_tool","apps","plugins","hooks","multi_agent"]:
             args += ["--disable",flag]
         if schema:
@@ -62,7 +64,9 @@ def command(engine, roles, schema, folder):
             path.write_text(schema)
             args += ["--output-schema",str(path)]
         return args+["-"]
-    args = ["claude","-p","--model","sonnet","--verbose","--output-format","stream-json",
+    model = options.get("model","sonnet")
+    if model not in ("sonnet","opus","haiku"):raise ValueError("Неизвестная модель Claude")
+    args = ["claude","-p","--model",model,"--verbose","--output-format","stream-json",
             "--strict-mcp-config","--setting-sources","","--no-session-persistence",
             "--permission-mode","dontAsk","--tools","Agent" if roles else ""]
     if roles:
@@ -77,12 +81,13 @@ def command(engine, roles, schema, folder):
     return args
 
 
-async def invoke(engine, prompt, roles, schema, folder, notify):
+async def invoke(engine, prompt, roles, schema, folder, notify, options):
     env = environment()
     await asyncio.to_thread(login,engine,folder,env)
-    proc = await asyncio.create_subprocess_exec(*command(engine,roles,schema,folder),
+    proc = await asyncio.create_subprocess_exec(*command(engine,roles,schema,folder,options),
         env=env,cwd=folder,stdin=-1,stdout=-1,stderr=subprocess.DEVNULL,
         start_new_session=True,limit=8*1024*1024)
+    metrics={}
     events, answer, session, success = [], "", "", False
     def log(kind, **fields):
         notify(dict(engine=engine,kind=kind,at=time.time(),session=session,**fields))
@@ -109,6 +114,17 @@ async def invoke(engine, prompt, roles, schema, folder, notify):
                 events.append(event)
             if kind=="item.completed" and event["item"]["type"]=="agent_message":
                 answer=event["item"]["text"]
+            if kind in ("turn.completed","result") and event.get("usage"):
+                u=event["usage"]
+                if "input_tokens" in u and "output_tokens" in u:
+                    cache=(u.get("cache_read_input_tokens",0)+u.get("cache_creation_input_tokens",0)) if engine==CLAUDE else 0
+                    metrics=dict(input=u["input_tokens"]+cache,output=u["output_tokens"])
+                models=event.get("modelUsage") or {}
+                if models:
+                    metrics["models"]=list(models)
+                    if all("inputTokens" in m and "outputTokens" in m for m in models.values()):
+                        metrics["input"]=sum(sum(m.get(k,0) for k in ("inputTokens","cacheReadInputTokens","cacheCreationInputTokens")) for m in models.values())
+                        metrics["output"]=sum(m["outputTokens"] for m in models.values())
             if kind=="turn.completed":
                 success=True
             if kind in ("turn.failed","error"):
@@ -127,7 +143,7 @@ async def invoke(engine, prompt, roles, schema, folder, notify):
             verdict=dict(answer=obj["explanation"],content=obj["content"],agreement=False)
         else:
             verdict=core(decision=answer) if schema else {"answer":answer,"agreement":False}
-        log("Сеанс завершён",receipt=receipt,**verdict)
+        log("Сеанс завершён",receipt=receipt,metrics=metrics,**verdict)
         if verdict["answer"].lstrip().startswith("[BLOCKED]"):
             raise ValueError("Исполнитель сообщил о препятствии. См. ответ.")
         return verdict
@@ -162,7 +178,7 @@ async def execute(card, notify):
             if mode=="peerReview" and index:
                 prompt+="\nРецензируй конкретно предложенную версию файла. Замечания сообщи отдельно, файл не изменяй."
             tasks=[asyncio.create_task(invoke(engine,prompt,card["roles"] if engine==CLAUDE and (index==0 or mode=="peerReview") else [],
-                                             schema,folder,notify)) for engine in pair]
+                                             schema,folder,notify,card)) for engine in pair]
             try:
                 replies=await asyncio.gather(*tasks)
             finally:

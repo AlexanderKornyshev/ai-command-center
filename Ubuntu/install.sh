@@ -11,7 +11,9 @@ test ! -e "$desktop"
 mkdir -p "$apps" "$(dirname "$base")"
 mkdir "$base"
 mkdir -p "$base/Ubuntu/build" "$base/Resources/Mobile"
-cp board.py local.py roles.json "$base/Ubuntu/"
+mkdir -p "$base/Resources/Portraits"
+cp ../Resources/Portraits/{development,marketing}.jpg "$base/Resources/Portraits/"
+cp desk.{py,html,css,js} limits.py board.py local.py roles.json "$base/Ubuntu/"
 cp build/acc-core "$base/Ubuntu/build/"
 cp ../Resources/Mobile/icon-192.png "$base/Resources/Mobile/"
 cp ../LICENSE ../README.md "$base/"
@@ -21,10 +23,10 @@ Type=Application
 Name=Центр задач ИИ
 Comment=Личная доска разработки и редакционных задач
 Keywords=Codex;Claude;AI Command Center;Разработка;Редакция;
-Exec=/usr/bin/env LANG=ru_RU.UTF-8 LANGUAGE=ru /usr/bin/python3 "$base/Ubuntu/board.py"
+Exec=/usr/bin/env LANG=ru_RU.UTF-8 LANGUAGE=ru /usr/bin/python3 "$base/Ubuntu/desk.py"
 Icon=$base/Resources/Mobile/icon-192.png
 Terminal=false
-Categories=Office;Development;
+Categories=Office;
 StartupNotify=true
 EOF
 desktop-file-validate "$desktop"

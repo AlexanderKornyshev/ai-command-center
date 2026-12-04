@@ -128,7 +128,10 @@ struct AgentOutput {
         if type == "turn.completed" || (type == "result" && subtype == "success" && d["is_error"] as? Bool == false) {
             terminalSuccess = true
         }
-        if let update = review?.observe(d) { return update }
+        if let update = review?.observe(d) {
+            return UserDefaults.standard.string(forKey:"appLanguage") == "ru"
+                ? update.replacingOccurrences(of:" · completed",with:" · завершено") : update
+        }
         if let actual = d["model"] as? String { model = actual }
         if engine == .claude {
             if type == "system", d["subtype"] as? String == "init" {
@@ -408,25 +411,32 @@ final class Job {
                 environment["DISABLE_AUTOUPDATER"] = "1"
             }
         }
-        let roles = engine == .claude && ProcessInfo.processInfo.environment["ACC_NATIVE_REVIEW"] == "1"
-            ? try NativeReview.requested(reviewCommand) : []
+        let russian = UserDefaults.standard.string(forKey:"appLanguage") == "ru"
+        let roles: Set<String>
+        do {
+            roles = engine == .claude && ProcessInfo.processInfo.environment["ACC_NATIVE_REVIEW"] == "1"
+                ? try NativeReview.requested(reviewCommand) : []
+        } catch {
+            if russian { throw BuroError("Укажите список ролей один раз в формате [roles:имя,имя].") }
+            throw error
+        }
         if !roles.isEmpty {
             guard !writing && access.sandbox == .readOnly && access.approvals == .never,
                   projectTools == nil && stageFiles == nil && responseSchema == nil else {
-                throw BuroError("Native review requires read-only, never approve, and no project tools or schema")
+                throw BuroError(russian ? "Для запуска ролей выберите «Только чтение» и «Запретить запросы». Отключите инструменты проекта и схему ответа." : "Native review requires read-only, never approve, and no project tools or schema")
             }
-            guard let profiles = Bundle.main.url(forResource:"ReviewAgents",withExtension:"json"),
+            guard let profiles = Bundle.main.url(forResource:russian ? "ReviewAgentsRU" : "ReviewAgents",withExtension:"json"),
                   let tools = arguments.firstIndex(of:"--tools"),
                   let allowed = arguments.firstIndex(of:"--allowedTools") else {
-                throw BuroError("Native review configuration missing")
+                throw BuroError(russian ? "Настройки ролей недоступны." : "Native review configuration missing")
             }
             arguments[tools+1] = "Agent"
             arguments[allowed+1] = "Agent"
             let catalog = try JSONSerialization.jsonObject(with:Data(contentsOf:profiles)) as? [String:Any] ?? [:]
-            guard roles.isSubset(of:Set(catalog.keys)) else { throw BuroError("Unknown review role") }
+            guard roles.isSubset(of:Set(catalog.keys)) else { throw BuroError(russian ? "Неизвестная роль." : "Unknown review role") }
             arguments += ["--agents", approvalDetails(catalog.filter { roles.contains($0.key) }),
                           "--append-system-prompt",
-                          "Invoke each of these Agent roles exactly once in the foreground: " +
+                          (russian ? "Отвечай по-русски. " : "") + "Invoke each of these Agent roles exactly once in the foreground: " +
                           roles.sorted().joined(separator:", ") +
                           ". Pass the relevant text, wait for all results, then answer. Do not use background tasks."]
         }
@@ -509,7 +519,14 @@ final class Job {
             throw BuroError(why.isEmpty ? L("%@ завершился без результата (код %d).",engine.rawValue,p.terminationStatus) : why)
         }
         if let review = parsed.review {
-            let receipt = try review.receipt(roles)
+            let receipt: String
+            do {
+                let raw = try review.receipt(roles)
+                receipt = russian ? raw.replacingOccurrences(of:" · completed",with:" · завершено") : raw
+            } catch {
+                if russian { throw BuroError("Не удалось подтвердить выполнение всех ролей. Проверьте список и события CLI.") }
+                throw error
+            }
             #if ACC_LIVE
             for (id,summary) in review.results {
                 print("CHILD",id,Data(summary.utf8).base64EncodedString())

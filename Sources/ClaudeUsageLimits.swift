@@ -1,3 +1,4 @@
+// Modified in the fork: accept both reset timestamp formats returned by Claude Code.
 import Foundation
 
 enum ClaudeUsagePeriod: CaseIterable, Identifiable {
@@ -83,7 +84,7 @@ enum ClaudeUsageLimits {
     }
 
     private static func resetDate(_ text: Substring, asOf date: Date) -> Date? {
-        let pattern = /^(?<month>[A-Za-z]{3,9}) (?<day>\d{1,2})(?:,? (?<year>\d{4}))? at (?<hour>\d{1,2})(?::(?<minute>\d{2}))?\s*(?<meridiem>[ap]m)(?: \((?<zone>[^)]+)\))?$/.ignoresCase()
+        let pattern = /^(?<month>[A-Za-z]{3,9}) (?<day>\d{1,2})(?:,? (?<year>\d{4}))?(?: at |, )(?<hour>\d{1,2})(?::(?<minute>\d{2}))?\s*(?<meridiem>[ap]m)(?: \((?<zone>[^)]+)\))?$/.ignoresCase()
         let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
         guard let match = text.wholeMatch(of: pattern),
               let monthIndex = months.firstIndex(of: match.month.prefix(3).lowercased()),
