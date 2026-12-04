@@ -1,3 +1,4 @@
+// Modified for the experimental fork: separate board storage.
 import Foundation
 import Combine
 
@@ -442,7 +443,7 @@ final class Workspace: ObservableObject {
     private var draftSave: Task<Void,Never>?
 
     init(directory: URL? = nil, seed: Bool = true) {
-        let folder = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AI Command Center")
+        let folder = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AI Command Center Lab")
         file = folder.appendingPathComponent("workspace.json")
         profile = UserProfile(directory:folder)
         do {

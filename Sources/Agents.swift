@@ -1,3 +1,4 @@
+// Modified for the experimental fork: opt-in native text review and CLI evidence.
 import Foundation
 import Combine
 import Darwin
@@ -111,10 +112,23 @@ struct AgentOutput {
     var fastMode: Bool?
     var tokens: TokenUsage?
     var tokensByModel: [String:TokenUsage] = [:]
+    var sessionID: String?
+    var terminalSuccess = false
+    var review: NativeReview?
     var quota: AgentQuotaExceeded?
     var commands = AgentCommandProgress()
     mutating func consume(_ bytes: Data, engine: Engine) -> String? {
-        guard let d = try? JSONSerialization.jsonObject(with:bytes) as? [String:Any], let type = d["type"] as? String else { return nil }
+        guard let d = try? JSONSerialization.jsonObject(with:bytes) as? [String:Any], let type = d["type"] as? String else {
+            review?.invalid = true
+            return nil
+        }
+        let subtype = d["subtype"] as? String ?? ""
+        if type == "thread.started" { sessionID = d["thread_id"] as? String }
+        if type == "system" && subtype == "init" { sessionID = d["session_id"] as? String }
+        if type == "turn.completed" || (type == "result" && subtype == "success" && d["is_error"] as? Bool == false) {
+            terminalSuccess = true
+        }
+        if let update = review?.observe(d) { return update }
         if let actual = d["model"] as? String { model = actual }
         if engine == .claude {
             if type == "system", d["subtype"] as? String == "init" {
@@ -208,6 +222,7 @@ struct AgentOutput {
     }
 }
 final class Job {
+    var reviewCommand = ""
     let attachments: URL?
     let responseSchema: String?
     let additionalDirectories: [URL]
@@ -393,6 +408,24 @@ final class Job {
                 environment["DISABLE_AUTOUPDATER"] = "1"
             }
         }
+        let roles = engine == .claude && ProcessInfo.processInfo.environment["ACC_NATIVE_REVIEW"] == "1"
+            ? try NativeReview.requested(reviewCommand) : []
+        if !roles.isEmpty {
+            guard !writing && access.sandbox == .readOnly && access.approvals == .never,
+                  projectTools == nil && stageFiles == nil && responseSchema == nil else {
+                throw BuroError("Native review requires read-only, never approve, and no project tools or schema")
+            }
+            guard let profiles = Bundle.main.url(forResource:"ReviewAgents",withExtension:"json"),
+                  let tools = arguments.firstIndex(of:"--tools"),
+                  let allowed = arguments.firstIndex(of:"--allowedTools") else {
+                throw BuroError("Native review configuration missing")
+            }
+            arguments[tools+1] = "Agent"
+            arguments[allowed+1] = "Agent"
+            let catalog = try JSONSerialization.jsonObject(with:Data(contentsOf:profiles)) as? [String:Any] ?? [:]
+            guard roles.isSubset(of:Set(catalog.keys)) else { throw BuroError("Unknown review role") }
+            arguments += ["--agents", approvalDetails(catalog.filter { roles.contains($0.key) })]
+        }
         if let responseSchema {
             if engine == .codex {
                 let file = tmp.appendingPathComponent("schema.json")
@@ -414,12 +447,18 @@ final class Job {
             catch { cancel(); throw error }
         }
         var buffer = Data(), parsed = AgentOutput()
+        if !roles.isEmpty { parsed.review = NativeReview() }
         defer {
             commands = parsed.commands
             recordUsage(model:parsed.model,tokens:parsed.tokens)
             reportedTokensByModel = parsed.tokensByModel
             if requestedSpeed != nil, engine == .claude { appliedSpeed = parsed.fastMode }
         }
+        #if ACC_LIVE
+        defer {
+            print("SESSION",engine,parsed.sessionID ?? "-",parsed.terminalSuccess,Date().timeIntervalSince1970)
+        }
+        #endif
         readOutput: while true {
             let next = pipe.fileHandleForReading.availableData
             if next.isEmpty { break }
@@ -427,6 +466,14 @@ final class Job {
             while let idx = buffer.firstIndex(of:10) {
                 let line = Data(buffer[..<idx])
                 buffer.removeSubrange(...idx)
+                #if ACC_LIVE
+                if let event = try? JSONSerialization.jsonObject(with:line) as? [String:Any],
+                   let kind = event["subtype"] as? String ?? event["type"] as? String,
+                   ["task_started","task_notification","thread.started","init"].contains(kind) {
+                    print("EVENT",engine,kind,event["session_id"] ?? event["thread_id"] ?? "-",
+                          event["task_id"] ?? "-",event["subagent_type"] ?? event["status"] ?? "-",Date().timeIntervalSince1970)
+                }
+                #endif
                 let isResult = approvalChannel?.consume(line) ?? false
                 let previousModel = parsed.model
                 let update = parsed.consume(line,engine:engine)
@@ -456,6 +503,15 @@ final class Job {
             }
             if let quota = AgentQuotaExceeded.detect(why,engine:engine) { throw quota }
             throw BuroError(why.isEmpty ? L("%@ завершился без результата (код %d).",engine.rawValue,p.terminationStatus) : why)
+        }
+        if let review = parsed.review {
+            let receipt = try review.receipt(roles)
+            #if ACC_LIVE
+            for (id,summary) in review.results {
+                print("CHILD",id,Data(summary.utf8).base64EncodedString())
+            }
+            #endif
+            return parsed.answer + "\n\n" + receipt
         }
         return parsed.answer
     }

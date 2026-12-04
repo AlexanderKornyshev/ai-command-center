@@ -1,3 +1,4 @@
+// Modified for the lab: use only the current command for native role selection.
 import Foundation
 import Combine
 import AppKit
@@ -1146,6 +1147,7 @@ final class Agents: ObservableObject {
                     self.update(run)
                 }
             }
+            if run.manual && step == 0 { job.reviewCommand = run.command }
             run.jobs[engine] = job
             run.reportActivity(L("подключение"),engine:engine,model:job.currentModel)
             DispatchQueue.global(qos:.userInitiated).async {
