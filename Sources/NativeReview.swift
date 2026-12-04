@@ -26,7 +26,7 @@ struct NativeReview {
         func field(_ key:String) -> String { (event[key] as? String ?? "").trim }
         let type = field("type"), subtype = field("subtype"), sid = field("session_id")
         if type == "system" && subtype == "init" {
-            if !session.isEmpty || sid.isEmpty { invalid = true }
+            if completed || sid.isEmpty || (!session.isEmpty && session != sid) { invalid = true }
             session = sid
         }
         if type == "result" {

@@ -424,7 +424,11 @@ final class Job {
             arguments[allowed+1] = "Agent"
             let catalog = try JSONSerialization.jsonObject(with:Data(contentsOf:profiles)) as? [String:Any] ?? [:]
             guard roles.isSubset(of:Set(catalog.keys)) else { throw BuroError("Unknown review role") }
-            arguments += ["--agents", approvalDetails(catalog.filter { roles.contains($0.key) })]
+            arguments += ["--agents", approvalDetails(catalog.filter { roles.contains($0.key) }),
+                          "--append-system-prompt",
+                          "Invoke each of these Agent roles exactly once in the foreground: " +
+                          roles.sorted().joined(separator:", ") +
+                          ". Pass the relevant text, wait for all results, then answer. Do not use background tasks."]
         }
         if let responseSchema {
             if engine == .codex {

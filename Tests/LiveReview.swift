@@ -77,6 +77,14 @@ struct LiveReview {
                   let index = lines.firstIndex(where:{
                       ((try? JSONSerialization.jsonObject(with:$0)) as? [String:Any])?["subtype"] as? String == "task_notification"
                   }) else { throw BuroError("Replay failed") }
+            guard let initLine = lines.first(where:{
+                ((try? JSONSerialization.jsonObject(with:$0)) as? [String:Any])?["subtype"] as? String == "init"
+            }) else { throw BuroError("No initialization") }
+            var repeatInit = lines
+            repeatInit.insert(initLine,at:index)
+            guard accepts(repeatInit) else { throw BuroError("Same-session init rejected") }
+            repeatInit[index] = Data(#"{"type":"system","subtype":"init","session_id":"wrong"}"#.utf8)
+            guard !accepts(repeatInit) else { throw BuroError("Session change accepted") }
             var duplicate = lines
             duplicate.insert(lines[index],at:index)
             guard !accepts(duplicate) else { throw BuroError("Duplicate accepted") }
@@ -87,7 +95,7 @@ struct LiveReview {
                 modified[index] = try JSONSerialization.data(withJSONObject:event)
                 guard !accepts(modified) else { throw BuroError("Invalid " + key) }
             }
-            print("PASS real trace and 9 rejection cases")
+            print("PASS real trace, same-session init and 10 rejection cases")
             return
         }
         if mode == "conflict" {
