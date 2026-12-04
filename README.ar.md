@@ -4,6 +4,6 @@
 
 لوحة مشاريع محلية لنظام macOS. شغّل Codex CLI أو Claude Code داخل مجلد المشروع وراجع المهام وطلبات الموافقة من هاتفك.
 
-[التثبيت](INSTALL.ar.md) · [Android & Relay](INSTALL.ar.md#android) · [Changelog](CHANGELOG.md)
+[التثبيت](INSTALL.ar.md) · [Android & Relay](INSTALL.ar.md#android) · [Changelog](CHANGELOG.md) · [المجتمع والدعم](https://t.me/AICommandCenter)
 
 © 2026 Дмитрий Новиков (Dmitry Novikov). يشمل ترخيص Apache 2.0 الشيفرة والصور المرفقة. [Apache-2.0](LICENSE)

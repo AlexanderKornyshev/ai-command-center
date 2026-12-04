@@ -4,7 +4,7 @@
 
 A local project board for macOS. Run Codex CLI or Claude Code in a project folder, review work and approvals, and use your board from a phone.
 
-[Installation](INSTALL.md) · [Android & Relay](INSTALL.md#android) · [Changelog](CHANGELOG.md)
+[Installation](INSTALL.md) · [Android & Relay](INSTALL.md#android) · [Changelog](CHANGELOG.md) · [Community & support](https://t.me/AICommandCenter)
 
 © 2026 Дмитрий Новиков (Dmitry Novikov). The Apache License 2.0 covers the code and the included images. [Apache-2.0](LICENSE)
 

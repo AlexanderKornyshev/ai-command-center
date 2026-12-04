@@ -4,6 +4,6 @@
 
 macOS کے لیے مقامی پروجیکٹ بورڈ۔ پروجیکٹ فولڈر میں Codex CLI یا Claude Code چلائیں اور فون پر کام اور اجازت کی درخواستیں دیکھیں۔
 
-[تنصیب](INSTALL.ur.md) · [Android & Relay](INSTALL.ur.md#android) · [Changelog](CHANGELOG.md)
+[تنصیب](INSTALL.ur.md) · [Android & Relay](INSTALL.ur.md#android) · [Changelog](CHANGELOG.md) · [کمیونٹی اور سپورٹ](https://t.me/AICommandCenter)
 
 © 2026 Дмитрий Новиков (Dmitry Novikov). کوڈ اور شامل تصاویر پر Apache 2.0 لائسنس لاگو ہے۔ [Apache-2.0](LICENSE)

@@ -4,7 +4,7 @@
 
 AI Command Center — це дошка проєктів для macOS. Запускай Codex CLI або Claude Code у папці проєкту, переглядай результати роботи й підтверджуй дії агентів із Mac або телефона.
 
-[Установлення](INSTALL.uk.md) · [Android](INSTALL.uk.md#android) · [Доступ із телефона](INSTALL.uk.md#доступ-із-телефона) · [Історія змін](CHANGELOG.md)
+[Установлення](INSTALL.uk.md) · [Android](INSTALL.uk.md#android) · [Доступ із телефона](INSTALL.uk.md#доступ-із-телефона) · [Історія змін](CHANGELOG.md) · [Підтримка та спільнота](https://t.me/AICommandCenter)
 
 ## Робота з агентами
 

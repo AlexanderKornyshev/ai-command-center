@@ -4,6 +4,6 @@
 
 Quadro local de projetos para macOS. Execute o Codex CLI ou o Claude Code na pasta do projeto e acompanhe tarefas e autorizações pelo celular.
 
-[Instalação](INSTALL.pt.md) · [Android & Relay](INSTALL.pt.md#android) · [Changelog](CHANGELOG.md)
+[Instalação](INSTALL.pt.md) · [Android & Relay](INSTALL.pt.md#android) · [Changelog](CHANGELOG.md) · [Comunidade e suporte](https://t.me/AICommandCenter)
 
 © 2026 Дмитрий Новиков (Dmitry Novikov). A licença Apache 2.0 abrange o código e as imagens incluídas. [Apache-2.0](LICENSE)

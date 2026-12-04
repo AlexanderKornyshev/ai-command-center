@@ -4,6 +4,6 @@
 
 Локальная доска проектов для macOS. Запускайте Codex CLI или Claude Code в папке проекта, проверяйте работу агентов и подтверждайте их действия с Mac или телефона.
 
-[Установка](INSTALL.ru.md) · [Android & Relay](INSTALL.ru.md#android) · [Changelog](CHANGELOG.md)
+[Установка](INSTALL.ru.md) · [Android & Relay](INSTALL.ru.md#android) · [Changelog](CHANGELOG.md) · [Поддержка и сообщество](https://t.me/AICommandCenter)
 
 © 2026 Дмитрий Новиков (Dmitry Novikov). Лицензия Apache 2.0 распространяется на код и включённые изображения. [Apache-2.0](LICENSE)

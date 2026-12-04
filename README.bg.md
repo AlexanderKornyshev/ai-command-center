@@ -4,6 +4,6 @@
 
 Локално табло за проекти в macOS. Стартирайте Codex CLI или Claude Code в папката на проекта, преглеждайте задачите и одобрявайте действия от телефона.
 
-[Инсталиране](INSTALL.bg.md) · [Android & Relay](INSTALL.bg.md#android) · [Changelog](CHANGELOG.md)
+[Инсталиране](INSTALL.bg.md) · [Android & Relay](INSTALL.bg.md#android) · [Changelog](CHANGELOG.md) · [Поддръжка и общност](https://t.me/AICommandCenter)
 
 © 2026 Дмитрий Новиков (Dmitry Novikov). Лицензът Apache 2.0 обхваща кода и включените изображения. [Apache-2.0](LICENSE)

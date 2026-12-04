@@ -4,6 +4,6 @@
 
 Tableau de projets local pour macOS. Lancez Codex CLI ou Claude Code dans le dossier du projet et suivez le travail et les demandes d’autorisation depuis votre téléphone.
 
-[Installation](INSTALL.fr.md) · [Android & Relay](INSTALL.fr.md#android) · [Changelog](CHANGELOG.md)
+[Installation](INSTALL.fr.md) · [Android & Relay](INSTALL.fr.md#android) · [Changelog](CHANGELOG.md) · [Communauté et assistance](https://t.me/AICommandCenter)
 
 © 2026 Дмитрий Новиков (Dmitry Novikov). La licence Apache 2.0 couvre le code et les images fournies. [Apache-2.0](LICENSE)
