@@ -22,6 +22,24 @@ FILE_SCHEMA=json.dumps(dict(type="object",additionalProperties=False,
     required=["content","explanation"],properties={k:{"type":"string"} for k in ["content","explanation"]}))
 
 
+CLAUDE_MODELS = ("sonnet","opus","fable","haiku")
+CLAUDE_EFFORTS = ("low","medium","high","xhigh","max")
+CODEX_EFFORTS = ("low","medium","high","xhigh","max")  # "ultra" delegates to sub-agents; the board disables them.
+
+
+def codex_models():
+    """Models listed by the local Codex CLI cache, in its own order."""
+    try:
+        data = json.loads((Path.home()/".codex/models_cache.json").read_text())
+        items = sorted((m for m in data["models"] if m.get("visibility") == "list"), key=lambda m: m.get("priority", 99))
+        return {m["slug"]: dict(name=m["display_name"],
+                                efforts=[l["effort"] for l in m.get("supported_reasoning_levels") or [] if l["effort"] in CODEX_EFFORTS],
+                                fast=any(t.get("id") in ("priority","fast") for t in m.get("service_tiers") or []))
+                for m in items}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
 def core(**payload):
     p = subprocess.run([HERE / "build/acc-core"], input=json.dumps(payload).encode(),
                        capture_output=True, timeout=10, check=False)
@@ -55,8 +73,14 @@ def command(engine, roles, schema, folder, options):
     if engine == "Codex":
         args = ["codex","-a","never","exec","--ignore-user-config","--ephemeral",
                 "--skip-git-repo-check","--sandbox","read-only","-c",'web_search="disabled"',"--json"]
-        if options.get("effort") in ("low","medium","high"):
+        model = options.get("codexModel") or ""
+        if model:
+            if model not in codex_models():raise ValueError("Модель Codex недоступна в этом CLI")
+            args += ["-m",model]
+        if options.get("effort") in CODEX_EFFORTS:
             args+=["-c",'model_reasoning_effort="'+options["effort"]+'"']
+        if options.get("codexSpeed")=="fast":
+            args+=["-c",'service_tier="priority"']
         for flag in ["shell_tool","apps","plugins","hooks","multi_agent"]:
             args += ["--disable",flag]
         if schema:
@@ -64,8 +88,8 @@ def command(engine, roles, schema, folder, options):
             path.write_text(schema)
             args += ["--output-schema",str(path)]
         return args+["-"]
-    model = options.get("model","sonnet")
-    if model not in ("sonnet","opus","haiku"):raise ValueError("Неизвестная модель Claude")
+    model = options.get("model") or "sonnet"
+    if model not in CLAUDE_MODELS:raise ValueError("Неизвестная модель Claude")
     args = ["claude","-p","--model",model,"--verbose","--output-format","stream-json",
             "--strict-mcp-config","--setting-sources","","--no-session-persistence",
             "--permission-mode","dontAsk","--tools","Agent" if roles else ""]
@@ -75,7 +99,10 @@ def command(engine, roles, schema, folder, options):
         args += ["--allowedTools","Agent","--agents",json.dumps(agents,ensure_ascii=False),
                  "--append-system-prompt","Одним сообщением запусти через Agent каждую из следующих ролей "
                  "ровно один раз параллельно на переднем плане: "+", ".join(roles)+
-                 ". Передай им условие и данные. Дождись всех ответов и дай итог по-русски."]
+                 ". Передай им условие и данные. Это обязательно и для коротких уточнений и продолжений задачи: "
+                 "не отвечай сам, пока не получишь ответы всех ролей. Дождись всех ответов и дай итог по-русски."]
+    if options.get("claudeEffort") in CLAUDE_EFFORTS:
+        args += ["--effort",options["claudeEffort"]]
     if schema:
         args += ["--json-schema",schema]
     return args
@@ -135,7 +162,13 @@ async def invoke(engine, prompt, roles, schema, folder, notify, options):
         rc=await proc.wait()
         if rc or not session or not success or not answer.strip():
             raise ValueError(engine+" не вернул подтверждённый ответ. Проверьте вход, версию CLI и лимиты.")
-        receipt=core(roles=roles,events=events) if roles else None
+        receipt=None
+        if roles:
+            try:receipt=core(roles=roles,events=events)
+            except ValueError:
+                # Keep the text visible, but never as a verified team answer.
+                if not schema:log("Роли не подтверждены",answer=answer,unverified=True,metrics=metrics,agreement=False)
+                raise ValueError("Claude Code ответил без запуска всех выбранных ролей. Ответ показан в чате без подтверждения. Повторите или снимите роли.")
         if schema==FILE_SCHEMA:
             obj=json.loads(answer)
             if not isinstance(obj.get("content"),str) or not obj["content"].strip() or "\0" in obj["content"]:

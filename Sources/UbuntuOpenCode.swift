@@ -1,0 +1,502 @@
+import SwiftUI
+import Foundation
+
+struct UbuntuPreview: Decodable {
+    struct Parameters: Decodable {
+        let codex_project, codex_model, codex_task: String
+        let codex_read_only: Bool
+    }
+    struct Body: Decodable {
+        let parameters: Parameters
+        let idempotency_key: String
+        let opencode_after: String?
+    }
+    struct Destination: Decodable { let repo, base: String }
+    let body: Body
+    let dest: Destination?
+    let qa: String
+    let specialists: Bool
+    let after: String?
+    var params: Parameters { body.parameters }
+    var write: Bool { !params.codex_read_only }
+}
+struct UbuntuSession: Codable, Equatable, Identifiable {
+    let id, role, model: String
+    var state: String
+    let report: String?
+}
+struct UbuntuProof: Codable, Equatable {
+    let children, completed, calls: Int?
+    let receipt, commit, tree, reviewer, verdict, branch, repo: String?
+    let reports: [String:String]?
+
+    func confirmed(_ preview: UbuntuPreview) -> Bool {
+        if preview.write {
+            return repo == preview.dest?.repo && ubuntuHex(commit,40) && ubuntuHex(tree,40)
+                && ubuntuHex(reviewer,64) && ["ACCEPT","REPAIR","BLOCK"].contains(verdict ?? "")
+        }
+        return (children ?? 0) >= 2 && completed == children && receipt?.hasPrefix("codex_subagents:v1;s=VERIFIED;p=opencode;") == true
+    }
+    var title: String {
+        if let commit, let verdict { return "Проверка коммита \(commit.prefix(10)) · \(verdict)" }
+        return "Job Manager подтвердил завершение дочерних сессий · \(completed ?? 0) из \(children ?? 0)"
+    }
+}
+private func ubuntuHex(_ value: String?, _ length: Int) -> Bool {
+    guard let value, value.utf8.count == length else { return false }
+    return value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+}
+
+struct UbuntuJob: Codable, Equatable {
+    let previewData: Data
+    var jevRequested: Bool
+    var id: String?
+    var state = "creating"
+    var jev: String?
+    var sessions: [UbuntuSession] = []
+    var proof: UbuntuProof?
+    var reason: String?
+    var error: String?
+    var missing = false
+
+    var preview: UbuntuPreview? { try? JSONDecoder().decode(UbuntuPreview.self,from:previewData) }
+    var terminal: Bool { ["completed","failed","cancelled"].contains(state) }
+    var stage: Stage { terminal ? .review : (["assigned","running","cancelling"].contains(state) ? .active : .queued) }
+    var title: String { Self.states[state] ?? state }
+    static let states = ["waiting_confirmation":"Нужно подтверждение","waiting":"В очереди","creating":"Отправка",
+        "assigned":"Назначено","running":"В работе","retrying":"Ожидание","cancelling":"Запрошена отмена",
+        "completed":"Завершено","failed":"Ошибка","cancelled":"Отменено","interrupted":"Прервано","unknown":"Нет данных"]
+    var advice: String {
+        switch jev {
+        case "none": return "Дополнительная роль не требуется"
+        case "unavailable": return "Рекомендация недоступна"
+        case "missing_key": return "Нет ключа TypeSafe на Ubuntu"
+        case "research-analyst", "release-auditor", "fact-checker": return "Рекомендована роль " + (jev ?? "")
+        default: return terminal ? "Нет подтверждённого ответа Jev" : "Ведущий может запросить рекомендацию"
+        }
+    }
+}
+private struct UbuntuStatus: Decodable {
+    let id, state, jev, answer, reason, error: String?
+    let sessions: [UbuntuSession]?
+    let proof: UbuntuProof?
+    let missing: Bool?
+}
+private struct UbuntuModels: Decodable {
+    let models: [String:String]
+    let projects: [String]
+    let specialists: Bool
+    let chains: Bool?
+    struct Step: Decodable, Identifiable { let id, project, created: String }
+    let steps: [Step]?
+}
+
+// Only a visible desktop card observes the controller. No wake-up path calls start or confirm.
+@MainActor private enum UbuntuCalls {
+    static var busy = Set<UUID>()
+
+    static func load(_ request: [String:Any]) async throws -> Data {
+        let data = try JSONSerialization.data(withJSONObject:request)
+        let response = try await UbuntuTransport.request(data)
+        if let object = try JSONSerialization.jsonObject(with:response) as? [String:Any],
+           let error = object["error"] as? String, !error.isEmpty, object["missing"] as? Bool != true {
+            throw BuroError(error)
+        }
+        return response
+    }
+
+    static func update(_ action: String, store: Workspace, id: UUID, expected: UbuntuJob) async {
+        guard store.workingCard(id)?.ubuntuJob == expected, busy.insert(id).inserted else { return }
+        defer { busy.remove(id) }
+        var job = expected
+        var answer = ""
+        do {
+            guard let p = job.preview else { throw BuroError("Не удалось прочитать параметры запуска.") }
+            var request: [String:Any] = ["action":action,"preview":try JSONSerialization.jsonObject(with:job.previewData)]
+            if let known = job.id { request["id"] = known }
+            if action == "start" || action == "confirm" {
+                request["jev"] = job.jevRequested
+                if let dest = p.dest { request["publish"] = dest.repo }
+            }
+            let data = try await load(request)
+            let v = try JSONDecoder().decode(UbuntuStatus.self,from:data)
+            job.missing = action == "observe" && job.id == nil && v.missing == true
+            if job.missing { throw BuroError("Job Manager не нашёл задание по ключу.") }
+            guard let sid = v.id, ubuntuHex(sid,32), job.id == nil || sid == job.id, let state = v.state else {
+                throw BuroError("Не удалось подтвердить номер или состояние задания.")
+            }
+            job.id = sid
+            job.state = state
+            job.error = nil
+            job.reason = v.reason
+            if let jev = v.jev, !jev.isEmpty { job.jev = jev }
+            for session in v.sessions ?? [] {
+                if let i = job.sessions.firstIndex(where:{$0.id == session.id}) {
+                    job.sessions[i] = session
+                } else { job.sessions.append(session) }
+            }
+            if job.terminal {
+                for i in job.sessions.indices where job.sessions[i].state == "running" { job.sessions[i].state = "unknown" }
+                if state == "completed", let text = v.answer, !text.trim.isEmpty, let proof = v.proof, proof.confirmed(p) {
+                    answer = text
+                    job.proof = proof
+                } else if (job.reason ?? "").isEmpty { job.reason = "Нет подтверждённого результата." }
+            }
+        } catch {
+            job.error = error.localizedDescription
+        }
+        guard job != expected, store.workingCard(id)?.ubuntuJob == expected else { return }
+        store.edit(id) { c in
+            c.stage = job.stage
+            if !job.terminal { c.ubuntuJob = job; return }
+            c.ubuntuJob = nil
+            guard !c.activity.contains(where:{$0.ubuntuReceipt?.id == job.id}) else { return }
+            let p = job.preview
+            let text = p?.params.codex_task ?? ""
+            c.activity.append(Activity(label:"Поручение",text:text))
+            let summary: String
+            if let proof = job.proof {
+                summary = answer + "\n\n" + proof.title
+                if c.draft.trim == text { c.draft = "" }
+            } else {
+                summary = "OpenCode · " + job.title + " · " + (job.reason ?? "")
+                    + (p?.write == true ? "\nПроверьте ветку перед повторным запуском." : "")
+            }
+            let result = summary + "\nUbuntu · \(job.id ?? "") · отчёты во вкладке OpenCode"
+            var entry = Activity(label:job.proof == nil ? "Ошибка запуска" : "OpenCode",text:result)
+            entry.ubuntuReceipt = job
+            entry.requestedModel = p?.params.codex_model
+            entry.authorName = "Ubuntu"
+            c.activity.append(entry)
+            c.unreadResultID = entry.id
+            c.lastRunSucceeded = job.proof != nil && (job.proof?.verdict ?? "ACCEPT") == "ACCEPT"
+        }
+    }
+}
+
+struct UbuntuObserver: View {
+    @ObservedObject var store: Workspace
+    let card: Card
+    var body: some View {
+        if card.ubuntuJob != nil {
+            Color.clear.frame(height:0).task(id:card.id) {
+                while let job = store.workingCard(card.id)?.ubuntuJob, !Task.isCancelled {
+                    if !job.missing { await UbuntuCalls.update("observe",store:store,id:card.id,expected:job) }
+                    do { try await Task.sleep(nanoseconds:job.error == nil ? 4_000_000_000 : 25_000_000_000) }
+                    catch { return }
+                }
+            }
+        }
+    }
+}
+
+struct UbuntuSessions: View {
+    let job: UbuntuJob
+    private func detail(_ caption: String, _ value: String?) -> some View {
+        Text(caption + " · " + (value ?? "нет данных")).font(.callout).textSelection(.enabled)
+    }
+    var body: some View {
+        VStack(alignment:.leading,spacing:9) {
+            Text(job.title).font(.headline)
+            if let id = job.id { detail("Задание",id) }
+            if let p = job.preview {
+                detail(p.params.codex_project,p.params.codex_model + " · проверка " + p.qa)
+                if let after = p.after, !after.isEmpty { detail("После ACCEPT",after) }
+                DisclosureGroup("Текст задания") { Text(p.params.codex_task).textSelection(.enabled) }
+            }
+            if let reason = job.reason, !reason.isEmpty { Text(reason).foregroundStyle(.orange).textSelection(.enabled) }
+            if let error = job.error {
+                Text(error + " Показаны последние известные сведения.").foregroundStyle(.orange).textSelection(.enabled)
+            }
+            if let proof = job.proof {
+                DisclosureGroup(proof.title) {
+                    if proof.commit != nil {
+                        detail("Репозиторий",proof.repo)
+                        detail("Ветка",proof.branch)
+                        detail("Коммит",proof.commit)
+                        detail("Дерево",proof.tree)
+                        detail("Хеш проверяющего",proof.reviewer)
+                    } else { detail("Подтверждение",proof.receipt) }
+                    if let n = proof.calls { detail("Основные вызовы Anthropic",String(n)) }
+                }
+            }
+            if job.jevRequested || job.jev != nil { detail("Jev",job.advice) }
+            if job.sessions.isEmpty { Text("Нет данных об отдельных сессиях.").foregroundStyle(.secondary) }
+            else {
+                Text("Сессии OpenCode · \(job.sessions.count)").font(.headline)
+                ForEach(Array(job.sessions.enumerated()),id:\.element.id) { item in
+                    sessionRow(item.element,number:item.offset+1)
+                }
+                Text("Отчёты могут быть сокращены. Подтверждение результата выдаёт Job Manager отдельно.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let reports = job.proof?.reports {
+                ForEach(reports.keys.sorted(),id:\.self) { role in
+                    if !job.sessions.contains(where:{$0.role == role && $0.report != nil}) {
+                        DisclosureGroup("Отчёт без ID · \(role)") { Text(reports[role] ?? "").textSelection(.enabled) }
+                    }
+                }
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+    private func sessionRow(_ s: UbuntuSession, number: Int) -> some View {
+        DisclosureGroup {
+            detail("Хеш сессии",s.id)
+            if s.id == job.proof?.reviewer { detail("Проверка коммита",job.proof?.verdict) }
+            Text(s.report ?? "Отдельный отчёт не передан.").textSelection(.enabled)
+        } label: {
+            HStack {
+                Text("\(number)").foregroundStyle(Color.pine)
+                VStack(alignment:.leading) {
+                    Text(s.role).fontWeight(.semibold)
+                    Text(s.model).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(UbuntuJob.states[s.state] ?? "Нет данных")
+                    .foregroundStyle(s.state == "completed" ? Color.pine : (s.state == "failed" ? Color.orange : Color.muted))
+            }
+        }.padding(9).overlay(RoundedRectangle(cornerRadius:8).stroke(Color.hairline))
+    }
+}
+
+private struct UbuntuConsent: Identifiable {
+    let id = UUID()
+    let job: UbuntuJob
+    let resume: Bool
+}
+
+struct UbuntuCardPanel: View {
+    @ObservedObject var store: Workspace
+    @ObservedObject var agents: Agents
+    let card: Card
+    let projectName: String
+    @Binding var draft: String
+    @ViewState private var settings: UbuntuModels?
+    @ViewState private var project = ""
+    @ViewState private var model = ""
+    @ViewState private var write = false
+    @ViewState private var after = ""
+    @ViewState private var loading = false
+    @ViewState private var issue = ""
+    @ViewState private var consent: UbuntuConsent?
+    @ViewState private var cancelJob: UbuntuJob?
+
+    private var models: [String] {
+        guard let settings else { return [] }
+        return settings.models.keys.filter { !write || $0 != "gpt-6-luna" }.sorted()
+    }
+    private var predecessor: String { write && settings?.chains == true ? after.trim : "" }
+    private var localBusy: Bool {
+        agents.scheduled(card.id) || card.stage == .awaitingAnswer || store.draftImports[card.id] != nil
+    }
+    private var canPreview: Bool {
+        !localBusy && !draft.trim.isEmpty && draft.trim.utf8.count <= 6000 && models.contains(model)
+            && settings?.projects.contains(project) == true && (predecessor.isEmpty || ubuntuHex(predecessor,32))
+    }
+    private func resetModel() {
+        if models.contains(model) { return }
+        let preferred = write ? "gpt-6.1-terra" : "gpt-6-luna"
+        model = models.contains(preferred) ? preferred : (models.first ?? "")
+    }
+    private func refresh() async {
+        guard !loading else { return }
+        loading = true; issue = ""
+        defer { loading = false }
+        do {
+            let data = try await UbuntuCalls.load(["action":"models"])
+            let found = try JSONDecoder().decode(UbuntuModels.self,from:data)
+            settings = found
+            if !found.projects.contains(project) { project = found.projects.contains(projectName) ? projectName : "" }
+            resetModel()
+        } catch { settings = nil; issue = error.localizedDescription }
+    }
+    private func prepare() async {
+        guard canPreview, !loading else { return }
+        loading = true; issue = ""
+        defer { loading = false }
+        do {
+            var request: [String:Any] = ["action":"preview","model":model,"project":project,"task":draft.trim,"write":write]
+            if !predecessor.isEmpty { request["after"] = predecessor }
+            let data = try await UbuntuCalls.load(request)
+            let job = UbuntuJob(previewData:data,jevRequested:false)
+            guard let p = job.preview, p.params.codex_project == project, p.params.codex_model == model,
+                  p.qa == settings?.models[model], p.params.codex_task == draft.trim,
+                  p.write == write, write == (p.dest != nil), (p.after ?? "") == predecessor,
+                  (p.body.opencode_after ?? "") == predecessor else {
+                throw BuroError("Параметры задания изменились. Обновите список и проверьте запрос заново.")
+            }
+            consent = UbuntuConsent(job:job,resume:false)
+        } catch { issue = error.localizedDescription }
+    }
+    private func send(_ choice: UbuntuConsent, jev: Bool) async {
+        guard let current = store.workingCard(card.id), let p = choice.job.preview, !UbuntuCalls.busy.contains(card.id) else {
+            issue = "Дождитесь ответа контроллера и повторите проверку."
+            return
+        }
+        var job = choice.job
+        if choice.resume {
+            guard let pending = current.ubuntuJob, pending.previewData == job.previewData, pending.id == job.id,
+                  pending.state == "waiting_confirmation" else { issue = "Состояние задания изменилось."; return }
+            job = pending
+        } else {
+            guard !localBusy, current.ubuntuJob == nil, current.draft.trim == p.params.codex_task,
+                  current.project == card.project, current.stage != .awaitingAnswer else {
+                issue = "Карточка изменилась. Проверьте задание заново."
+                return
+            }
+        }
+        job.jevRequested = jev
+        guard store.edit(card.id, { $0.ubuntuJob = job; $0.stage = job.stage }) else { return }
+        issue = ""; write = false; after = ""
+        await UbuntuCalls.update(choice.resume ? "confirm" : "start",store:store,id:card.id,expected:job)
+    }
+    var body: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:14) {
+                Label("OpenCode · Ubuntu",systemImage:"desktopcomputer").font(.headline)
+                if let job = card.ubuntuJob { pending(job) }
+                else { composer.task { await refresh() } }
+                if !issue.isEmpty { Text(issue).foregroundStyle(.orange).textSelection(.enabled) }
+                history
+            }.padding(14).frame(maxWidth:.infinity,alignment:.leading)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity).background(Color.panel,in:RoundedRectangle(cornerRadius:11))
+        .sheet(item:$consent) { choice in
+            if let p = choice.job.preview {
+                UbuntuConsentView(preview:p,accept:{ jev in Task { await send(choice,jev:jev) } }).id(choice.id)
+            }
+        }
+        .alert("Запросить отмену в Job Manager?",isPresented:Binding(get:{cancelJob != nil},set:{if !$0 {cancelJob = nil}}),presenting:cancelJob) { job in
+            Button("Запросить отмену",role:.destructive) { perform("cancel",job) }
+            Button("Назад",role:.cancel) {}
+        } message: { _ in Text("Уже выполненные вызовы API могут быть платными.") }
+    }
+    private func perform(_ action: String, _ job: UbuntuJob) {
+        guard let current = store.workingCard(card.id)?.ubuntuJob, current.previewData == job.previewData,
+              !UbuntuCalls.busy.contains(card.id) else { issue = "Дождитесь обновления и повторите действие."; return }
+        issue = ""
+        Task { await UbuntuCalls.update(action,store:store,id:card.id,expected:current) }
+    }
+    private func pending(_ job: UbuntuJob) -> some View {
+        VStack(alignment:.leading,spacing:10) {
+            UbuntuSessions(job:job)
+            Text("Состояние обновляется, пока карточка открыта. Выполнение продолжается на Ubuntu.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("Обновить") { perform("observe",job) }
+                if job.id != nil { Button("Запросить отмену") { cancelJob = job } }
+            }
+            if job.state == "waiting_confirmation" {
+                Button("Проверить и подтвердить") { consent = UbuntuConsent(job:job,resume:true) }
+            }
+            if job.missing {
+                Button("Вернуться к черновику") {
+                    guard !UbuntuCalls.busy.contains(card.id), store.workingCard(card.id)?.ubuntuJob == job else { return }
+                    store.edit(card.id) { $0.ubuntuJob = nil; $0.stage = .inbox }
+                }
+            }
+        }
+    }
+    private var history: some View {
+        ForEach(Array(card.visibleActivity.reversed())) { entry in
+            if let job = entry.ubuntuReceipt {
+                Divider()
+                DisclosureGroup(entry.date.formatted(date:.abbreviated,time:.shortened) + " · " + (job.proof?.title ?? "Без подтверждения")) {
+                    UbuntuSessions(job:job)
+                }
+            }
+        }
+    }
+    private var composer: some View {
+        VStack(alignment:.leading,spacing:6) {
+            HStack {
+                if let settings {
+                    Picker("Проект Ubuntu",selection:$project) {
+                        Text("Выберите проект").tag("")
+                        ForEach(settings.projects,id:\.self) { Text($0).tag($0) }
+                    }
+                }
+                Button("Обновить") { Task { await refresh() } }
+                if loading { ProgressView().controlSize(.small) }
+            }
+            Picker("Доступ",selection:$write) {
+                Text("Только чтение").tag(false)
+                Text("Правки в отдельной ветке").tag(true)
+            }.onChange(of:write) { _,_ in after = ""; resetModel() }
+            Picker("Исполнитель",selection:$model) {
+                if models.isEmpty { Text("Нет доступных моделей").tag("") }
+                ForEach(models,id:\.self) { Text($0).tag($0) }
+            }
+            if let qa = settings?.models[model] { Text("Независимая проверка · " + qa).foregroundStyle(.secondary) }
+            if write, settings?.chains == true {
+                HStack {
+                    Menu("После задачи…") {
+                        Button("Самостоятельное задание") { after = "" }
+                        ForEach((settings?.steps ?? []).filter { $0.project == project }) { step in
+                            Button(step.created + " · " + String(step.id.prefix(8))) { after = step.id }
+                        }
+                    }.fixedSize()
+                    TextField("ID предыдущего задания, если нужно",text:$after)
+                }.onChange(of:project) { _,_ in after = "" }
+                if !predecessor.isEmpty {
+                    Text(ubuntuHex(predecessor,32) ? "Job Manager дождётся ACCEPT и начнёт с проверенного коммита." : "Укажите ID задания Ubuntu из 32 символов.").font(.caption)
+                }
+            }
+            Text("На Ubuntu передаётся только текст ниже. Файлы Mac и история чата не добавляются.")
+                .font(.callout).foregroundStyle(.secondary)
+            TextEditor(text:$draft).frame(height:140).overlay(RoundedRectangle(cornerRadius:8).stroke(Color.hairline))
+            HStack {
+                Text("\(draft.trim.utf8.count) из 6 000 байт").font(.caption)
+                Spacer()
+                Button("Проверить задание") { Task { await prepare() } }
+                    .buttonStyle(SolidButton()).disabled(!canPreview)
+            }
+            if localBusy { Text("Сначала завершите локальную задачу этой карточки.").foregroundStyle(.orange) }
+        }.disabled(loading)
+    }
+}
+
+private struct UbuntuConsentView: View {
+    let preview: UbuntuPreview
+    let accept: (Bool) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @ViewState private var paid = false
+    @ViewState private var publish = false
+    @ViewState private var jev = false
+    @ViewState private var submitted = false
+
+    private var permitted: Bool { paid && !submitted && (!preview.write || (publish && preview.dest != nil)) }
+    var body: some View {
+        VStack(alignment:.leading,spacing:14) {
+            Text("OpenCode · Ubuntu · " + preview.params.codex_project).font(.title2.weight(.semibold))
+            Text(preview.params.codex_model + " · независимая проверка " + preview.qa)
+            Text("Весь запрос · \(preview.params.codex_task.utf8.count) байт").foregroundStyle(.secondary)
+            ScrollView {
+                Text(preview.params.codex_task).textSelection(.enabled).font(.system(.callout,design:.monospaced))
+                    .padding(10).frame(maxWidth:.infinity,alignment:.leading)
+            }.frame(height:145).background(Color.panel,in:RoundedRectangle(cornerRadius:8))
+            if let dest = preview.dest {
+                if let after = preview.after, !after.isEmpty {
+                    Text("После ACCEPT задания \(after) Job Manager запустит эту задачу с проверенного коммита.").textSelection(.enabled)
+                } else {
+                    Text("Основа · ветка \(dest.base) на GitHub, без локальных правок.")
+                }
+                Toggle("Разрешаю изменить файлы и автоматически опубликовать новую ветку в github.com/\(dest.repo), даже при замечаниях проверяющего. Слияния не будет.",isOn:$publish)
+            } else { Text("Только чтение. Файлы проекта не изменятся.") }
+            if preview.specialists {
+                Toggle("Разрешаю ведущему один раз запросить рекомендацию Jev для этого задания. TypeSafe получит весь запрос выше. Возможна оплата. Роль выбирает ведущий. После перезапуска контроллера разрешение утратит силу.",isOn:$jev)
+                Text("Ключ Jev настраивается только в клиенте Ubuntu.").font(.caption).foregroundStyle(.secondary)
+            }
+            Toggle("Разрешаю один запуск с возможной оплатой API, включая Anthropic. Сумма заранее неизвестна.",isOn:$paid)
+            HStack {
+                Button("Назад") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button(preview.write ? "Запустить с публикацией" : "Запустить один раз") {
+                    guard permitted else { return }
+                    submitted = true
+                    accept(jev)
+                    dismiss()
+                }.buttonStyle(SolidButton()).disabled(!permitted)
+            }
+        }.toggleStyle(.checkbox).fixedSize(horizontal:false,vertical:true).padding(20).frame(width:545)
+    }
+}

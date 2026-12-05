@@ -62,3 +62,119 @@ dialog::backdrop{background:#02071299}dialog h2{margin-bottom:15px}dialog input[
 @media(max-height:760px){.team img{width:32px;height:32px}.team strong{margin:4px 0}.team{padding:8px}main,article{gap:8px}.caption{margin-top:9px}.nav{padding:5px}#nav{min-height:170px}}
 @media(max-width:1250px){.nav{font-size:12px;gap:4px}.caption{letter-spacing:.5px}.nav .avatar{width:23px;height:23px}.lane-title{gap:4px}.lane-title small{font-size:11px}#tabs button{font-size:12px}.team strong{font-size:17px}}
 @media(max-height:760px){.brand{margin-bottom:6px}.caption{margin:7px 0 3px}.nav{padding:4px}.provider{margin:6px 0 2px}.quota{margin-bottom:4px}}
+
+.richDraft{border:1px solid var(--line);background:var(--raised);border-radius:9px;padding:10px;min-height:76px;height:11vh;line-height:1.65;resize:vertical;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text}
+.richDraft:empty::before{content:attr(data-placeholder);color:var(--muted);pointer-events:none}
+.inlineLink{display:inline-flex;vertical-align:middle;align-items:center;max-width:min(100%,26em);line-height:1.45;gap:5px;padding:1px 6px;margin:0 1px;border-radius:6px;background:var(--panel);color:var(--a);text-decoration:none;cursor:pointer}
+.inlineLink:hover,.inlineLink:focus{text-decoration:underline;outline:1px solid var(--a)}
+.inlineLink::before{content:'↗';font-weight:bold}
+.googleDoc::before{content:'≡';color:white;background:#4277e6;border-radius:2px 4px 2px 2px;font: bold 13px/16px sans-serif;width:13px;text-align:center;flex-shrink:0}
+.linkCaption,.linkHost{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.linkHost{max-width:44%;flex-shrink:0}
+
+.richDraft a.inlineLink:not([contenteditable=false]){display:inline}
+body.siteMode{display:block}
+body.siteMode aside,body.siteMode main,body.siteMode #split{display:none}
+body.siteMode article{height:100%;padding:16px}
+.composer #ocProject{flex:1 1 195px;width:195px}
+#modal>.line+.line{margin-top:10px}
+main{container-type:inline-size}
+@container (max-width:440px){
+ #board{grid-template-rows:repeat(3,minmax(158px,1fr))}
+ #board .lane:not(.single){grid-column:span 3}
+ #board .lane:first-child{grid-column:1/-1}
+}
+.composer .aiSettings{color:var(--a);border-color:var(--a);font-weight:650}
+.replyRoles{display:flex;flex-wrap:wrap;gap:4px 18px;background:var(--raised);padding:7px 10px;border-left:3px solid var(--a);border-radius:6px;font-size:14px}
+.replyRoles b{color:var(--a)}
+.replyRoles small{flex-basis:100%}
+.message .meta{flex-wrap:wrap}
+.answerControls label{font-weight:650}
+.answerControls #replyMode{flex:1 1 200px;width:200px;font-size:14px;border-color:var(--a);padding:7px 8px}
+.composer .aiSettings{border-color:var(--line);padding:8px 12px}
+.roleHeading{margin:16px 0 3px}.extraRoles summary{padding:12px 0;cursor:pointer}
+#modal:has(.roleHeading) .stat b{font-size:14px}#modal:has(.roleHeading) .stat small{margin-top:3px}
+#modal:has(.roleHeading) .stat input{accent-color:var(--a)}
+#modal:has(.roleHeading)>div:last-child:has(>.primary){margin-top:12px}
+.answerControls #replyMode{font-size:13px;padding:5px 7px}
+.composer .aiSettings{padding:6px 10px}
+.modelControls label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.modelControls select{color:var(--fg)}
+
+.agents{display:flex;flex-direction:column;gap:7px;background:var(--raised);border-left:3px solid var(--a);border-radius:6px;padding:8px 10px;margin:4px 0}
+.agents .team{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:flex-start}
+.agents .step{display:flex;flex-direction:column;gap:4px;min-width:0}
+.agents .arrow{color:var(--muted);align-self:center;font-size:15px}
+.agent{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:4px 8px;background:var(--panel);font-size:12px;white-space:nowrap}
+.agent.child{margin-left:14px;position:relative}.agent.child::before{content:'';position:absolute;left:-10px;top:50%;width:7px;border-top:1px solid var(--line)}
+.agent b{font-size:12.5px}.agent .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
+.agent.running{border-color:var(--a)}.agent.running .dot{background:var(--a);animation:agentPulse 1.2s ease-in-out infinite}
+.agent.done .dot{background:var(--green)}.agent.failed{border-color:#ff8e91}.agent.failed .dot{background:#ff8e91}
+.agent.unknown .dot{background:transparent;border:1px dashed var(--violet)}.agent.waiting,.agent.skipped{opacity:.75}
+.agentTime{font-variant-numeric:tabular-nums}.agentDots{display:block;letter-spacing:1px;color:var(--a)}
+.liveNav i{color:var(--a);animation:agentPulse 1.6s ease-in-out infinite}
+@keyframes agentPulse{50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){.agent.running .dot,.liveNav i{animation:none}}
+
+.modelControls{display:flex;flex-direction:column;gap:5px}.modelControls .line{gap:6px 10px;flex-wrap:wrap}
+.modelControls .fieldCaption,.accessLine>.fieldCaption:first-child{min-width:92px}
+.modelControls select{width:auto;flex:0 0 auto;padding:4px 7px;font-size:12.5px}
+.modelField{display:inline-flex;align-items:center;gap:6px}.fieldName,.fieldCaption{font-size:13px;font-weight:650}
+.fieldCaption{color:var(--muted)}
+.modelControls select{border-color:var(--a);color:var(--a);font-weight:600}
+.accessLine{gap:6px 10px;font-size:13px}.fixedValue{color:var(--a);border:1px solid var(--line);border-radius:7px;padding:3px 9px;background:var(--panel)}
+.quickReplies{display:flex;flex-wrap:wrap;gap:6px}.quickReplies button.soft{padding:4px 10px;border-radius:7px;font-size:12.5px;border-color:var(--a);color:var(--a);background:transparent}
+
+.ocSessions{overflow-wrap:anywhere}
+.composer .ocList{max-height:32vh;overflow:auto}
+.ocSession{--mark:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+.ocSession+.ocSession{margin-top:5px}
+.ocSession.running{--mark:var(--a);border-color:var(--a)}
+.ocSession.completed{--mark:var(--green)}
+.ocSession.interrupted,.ocSession.failed{--mark:var(--amber)}
+.ocSession summary{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:8px;cursor:pointer;list-style:none;font-size:13px}
+.ocSession summary::-webkit-details-marker{display:none}
+.ocSession small{display:block}
+.ocNo{background:var(--raised);color:var(--mark);text-align:center;line-height:24px;border-radius:50%;font-weight:bold}
+.ocState{text-align:right;color:var(--mark);font-size:12px}
+.ocState small::after{content:' ▾'}
+.ocSession[open] .ocState small::after{content:' ▴'}
+.ocSession .ocId{margin:8px 0 4px;padding-top:6px;border-top:1px solid var(--line);font-size:11px}
+.ocServices{margin:10px 0 0;border:1px solid var(--line);border-radius:8px;font-size:13px;min-width:0}
+.ocServices legend{color:var(--a);padding:0 5px}
+.ocServices label{align-items:flex-start;margin:6px 0 12px}
+.ocServices label small{margin-top:3px;line-height:1.5}
+.ocServices input{flex-shrink:0;accent-color:var(--a)}
+
+/* Only the editable card. Keep the editor, live sessions and confirmation dialogs unchanged. */
+.composer.draftControls{gap:4px;padding-top:5px;flex-shrink:0}
+.draftControls #materials:empty{display:none}
+.draftControls .line,.draftControls .quickReplies{gap:4px 6px}
+.draftControls .modelControls{gap:4px}
+.draftControls .modelField{gap:5px;max-width:100%;flex-wrap:wrap}
+.draftControls .modelControls .fieldCaption{min-width:0}
+.draftControls .modelControls .line:has(.modelField)>.fieldCaption{min-width:82px}
+.draftControls select,.draftControls button,.draftControls .aiSettings,.draftControls .quickReplies button.soft{
+ min-height:28px;padding:3px 7px;border-radius:6px;max-width:100%
+}
+.draftControls button{white-space:normal;overflow-wrap:anywhere}
+.draftControls .modeSelect{
+ position:relative;flex:1 1 144px;min-width:0;min-height:28px;
+ padding:4px 24px 4px 8px;line-height:18px;font-size:13px;font-weight:600;
+ border:1px solid var(--a);border-radius:6px;color:var(--a);background:var(--raised);overflow-wrap:anywhere
+}
+.draftControls .modeSelect::after{
+ content:"";position:absolute;right:10px;top:50%;width:6px;height:6px;
+ border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-70%) rotate(45deg);pointer-events:none
+}
+.draftControls .modeSelect #replyMode{position:absolute;inset:0;width:100%;height:100%;opacity:0}
+.draftControls .modeSelect:focus-within{outline:2px solid var(--a);outline-offset:1px}
+.draftControls .modeSelect:hover{filter:brightness(1.1)}
+.draftControls .fixedValue{padding:1px 6px}
+.draftControls .accessLine{column-gap:12px}
+.draftControls .replyRoles{padding:3px 8px;gap:2px 12px}
+.draftControls .projectLine #ocProject{flex:1 1 auto;width:auto}
+.draftControls .projectLine .accent{flex:4 1 214px}
+.draftControls .draftActions #runButton{margin-left:auto;min-height:30px;padding:4px 10px}
+.draftControls .draftNote{line-height:1.3}
+.draftControls .draftActions>.line{margin-left:auto;max-width:100%;justify-content:flex-end}
