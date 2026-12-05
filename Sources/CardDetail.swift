@@ -97,13 +97,13 @@ struct CardDetail: View {
         Binding(get:{ draftText },set:{ value in draftText = value; store.setDraft(value,for:card.id) })
     }
     private func send(allowEmpty: Bool = false) {
-        guard store.draftImports[card.id] == nil else { return }
+        guard tab != "OpenCode", card.ubuntuJob == nil, store.draftImports[card.id] == nil else { return }
         let runWithoutMessage = allowEmpty && !voice.busy && !busy
         voice.finishForSend { sendDraft(allowEmpty:runWithoutMessage) }
     }
     private func sendDraft(allowEmpty: Bool) {
         guard store.draftImports[card.id] == nil,
-              let current = store.board.cards.first(where:{ $0.id == card.id }) else { return }
+              let current = store.board.cards.first(where:{ $0.id == card.id }), current.ubuntuJob == nil else { return }
         let entered = draftText.trim
         let hasFiles = !(current.draftDocuments ?? []).isEmpty
         if current.stage == .awaitingAnswer && entered.isEmpty && !hasFiles { return }
@@ -190,13 +190,13 @@ struct CardDetail: View {
                 Button {
                     transfer = HandoffRequest(command:draftText.trim,recipient:nil)
                 } label:{ Label(L("Передать"),systemImage:"arrowshape.turn.up.right") }
-                    .buttonStyle(SoftButton()).disabled(busy || voice.busy || candidates.isEmpty || store.draftImports[card.id] != nil)
+                    .buttonStyle(SoftButton()).disabled(card.ubuntuJob != nil || busy || voice.busy || candidates.isEmpty || store.draftImports[card.id] != nil)
                     .accessibilityIdentifier("handoff-task")
                 Menu {
                     Picker(L("Этап"),selection:binding(\.stage)) {
                         if !card.stage.manuallyAssignable { Text(card.stage.title).tag(card.stage).disabled(true) }
                         ForEach(Stage.manual){ Text($0.title).tag($0) }
-                    }.disabled(agents.scheduled(card.id))
+                    }.disabled(agents.scheduled(card.id) || card.ubuntuJob != nil)
                     Picker(L("Область"),selection:binding(\.area)) { ForEach(project.areas){ Text($0.name).tag($0.id) } }.disabled(busy)
                     if card.source.hasPrefix("/") { Button(L("Открыть в Finder")){ NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:card.source)]) } }
                     Divider()
@@ -216,14 +216,17 @@ struct CardDetail: View {
                 } label:{ Label(L("Связанные задачи · ") + String(related.count),systemImage:"link") }
                 .menuStyle(.borderlessButton).fixedSize()
             }
-            Picker(L("Раздел карточки"),selection:$tab) { ForEach(["Чат","Постановка","Результат","История"],id:\.self){Text(L($0))} }.pickerStyle(.segmented).labelsHidden()
+            Picker(L("Раздел карточки"),selection:$tab) { ForEach(["Чат","Постановка","OpenCode","Результат","История"],id:\.self){Text(L($0))} }.pickerStyle(.segmented).labelsHidden()
             if let id = visibleUnreadResult {
                 Button {
                     store.markResultViewed(id,on:card.id)
                 } label:{ Label(L("Отметить просмотренным"),systemImage:"eye") }
                     .buttonStyle(SoftButton()).frame(maxWidth:.infinity,alignment:.trailing)
             }
-            if tab == "Чат" {
+            if tab == "OpenCode" {
+                UbuntuCardPanel(store: store, agents: agents, card: card, projectName: project.name, draft: draft)
+                    .id(card.id)
+            } else if tab == "Чат" {
                 CardConversation(card:card,area:area,projectFolder:project.folder,profile:store.profile,
                                  runActivity:agents.conversationActivity(for:card))
             } else {
@@ -259,6 +262,9 @@ struct CardDetail: View {
                                         }
                                         Text(entry.date.formatted(date:.abbreviated,time:.shortened)).font(.system(size:13)).foregroundStyle(Color.muted) }
                                     ReadableMarkdown(entry.text,projectFolder:entry.isAgentReply ? project.folder : nil)
+                                    if let receipt = entry.ubuntuReceipt {
+                                        DisclosureGroup("Сессии OpenCode и проверка") { UbuntuSessions(job: receipt) }
+                                    }
                                     if let prompt = entry.sentPrompt {
                                         DisclosureGroup(L("Текст запроса")) { Text(prompt).font(.system(.callout,design:.monospaced)).textSelection(.enabled) }
                                     }
@@ -268,6 +274,44 @@ struct CardDetail: View {
                     }.padding(15).frame(maxWidth:.infinity,alignment:.leading)
                 }.frame(maxWidth:.infinity,maxHeight:.infinity).background(Color.panel,in:RoundedRectangle(cornerRadius:11))
             }
+            if tab != "OpenCode" {
+                if let job = card.ubuntuJob {
+                    Button("OpenCode · Ubuntu · " + job.title + "   ›") { tab = "OpenCode" }
+                        .buttonStyle(SoftButton())
+                } else { localComposer }
+            }
+            UbuntuObserver(store: store, card: card)
+        }.padding(17).frame(maxWidth:.infinity,maxHeight:.infinity)
+        .onChange(of:card.draft) { _,value in draftText = value }
+        .onChange(of:tab) { _,_ in
+            if let id = visibleUnreadResult { store.markResultViewed(id,on:card.id) }
+        }
+        .onDisappear { voice.stop(); voice.synthesizer.stopSpeaking(at:.immediate); store.flushDrafts() }
+        .sheet(item:$transfer) { request in
+            if let area {
+                HandoffForm(candidates:candidates,request:request,brief:HandoffRequest.brief(for:card,from:area,command:request.command)) { destination,brief,start in
+                    let target = try store.handoff(sourceID:card.id,recipientID:destination,brief:brief,request:request)
+                    if start {
+                        agents.launchHandoff(target,brief:brief,store:store)
+                    }
+                    openRelated(target)
+                }
+            }
+        }
+        .sheet(isPresented:$saveKnowledge) {
+            FormShell(title:L("Указание для области «%@»",area?.name ?? ""),action:L("Утвердить"),enabled:!knowledge.trim.isEmpty,save:{
+                store.editAgent(card.area,in:project.id) { profile in
+                    profile.set(.rules,profile.prompt(.rules) + "\n\n" + (card.reference.isEmpty ? card.title : card.reference) + "\n" + knowledge.trim)
+                }
+            }) {
+                Text(L("Оставь правило и условия, при которых его можно применять к другим задачам.")).font(.callout)
+                TextEditor(text:$knowledge).frame(height:190)
+            }
+        }
+    }
+
+
+    @ViewBuilder private var localComposer: some View {
             Divider()
             if let requests = agents.approvals[card.id], let request = requests.first {
                 AgentApprovalPanel(request:request,count:requests.count,
@@ -380,33 +424,6 @@ struct CardDetail: View {
                               ((busy || card.stage == .awaitingAnswer) && !voice.busy && draftText.trim.isEmpty && (card.draftDocuments ?? []).isEmpty))
                     .help(busy ? L("В очередь сообщений этой задачи") : L("Отправить поручение"))
             }
-        }.padding(17).frame(maxWidth:.infinity,maxHeight:.infinity)
-        .onChange(of:card.draft) { _,value in draftText = value }
-        .onChange(of:tab) { _,_ in
-            if let id = visibleUnreadResult { store.markResultViewed(id,on:card.id) }
-        }
-        .onDisappear { voice.stop(); voice.synthesizer.stopSpeaking(at:.immediate); store.flushDrafts() }
-        .sheet(item:$transfer) { request in
-            if let area {
-                HandoffForm(candidates:candidates,request:request,brief:HandoffRequest.brief(for:card,from:area,command:request.command)) { destination,brief,start in
-                    let target = try store.handoff(sourceID:card.id,recipientID:destination,brief:brief,request:request)
-                    if start {
-                        agents.launchHandoff(target,brief:brief,store:store)
-                    }
-                    openRelated(target)
-                }
-            }
-        }
-        .sheet(isPresented:$saveKnowledge) {
-            FormShell(title:L("Указание для области «%@»",area?.name ?? ""),action:L("Утвердить"),enabled:!knowledge.trim.isEmpty,save:{
-                store.editAgent(card.area,in:project.id) { profile in
-                    profile.set(.rules,profile.prompt(.rules) + "\n\n" + (card.reference.isEmpty ? card.title : card.reference) + "\n" + knowledge.trim)
-                }
-            }) {
-                Text(L("Оставь правило и условия, при которых его можно применять к другим задачам.")).font(.callout)
-                TextEditor(text:$knowledge).frame(height:190)
-            }
-        }
     }
 
     @ViewBuilder private func launchPermissions(for engine: Engine, in area: Area) -> some View {

@@ -444,6 +444,7 @@ final class Agents: ObservableObject {
         return job.access?.approvals
     }
     func stage(for card: Card) -> Stage {
+        if let job = card.ubuntuJob { return job.stage }
         if card.stage == .awaitingAnswer || approvals[card.id]?.isEmpty == false { return .awaitingAnswer }
         if queued[card.project]?.contains(where:{ $0.card == card.id }) == true ||
             (card.stage == .active && runs[card.id] == nil) { return .queued }
@@ -498,6 +499,10 @@ final class Agents: ObservableObject {
             return
         }
         guard !selection.scheduled else { return }
+        if store.workingCard(id)?.ubuntuJob != nil {
+            store.error = "Чтобы запросить отмену на Ubuntu, откройте вкладку OpenCode в карточке."
+            return
+        }
         guard let card = store.board.cards.first(where:{ $0.id == id }), stage(for:card) == .queued,
               card.running != true, card.interruptedCommand == nil else { return }
         store.edit(id) {
@@ -509,7 +514,7 @@ final class Agents: ObservableObject {
         let cards = Dictionary(uniqueKeysWithValues:store.board.cards.map { ($0.id,$0) })
         var projects: Set<UUID> = []
         for id in ids {
-            guard let card = cards[id], card.stage != .awaitingAnswer, !scheduled(id) else { continue }
+            guard let card = cards[id], card.ubuntuJob == nil, card.stage != .awaitingAnswer, !scheduled(id) else { continue }
             queued[card.project,default:[]].append(QueuedAnalysis(card:id,version:supportVersions[id]))
             projects.insert(card.project)
         }
@@ -626,6 +631,7 @@ final class Agents: ObservableObject {
     func launch(_ selectedCard: Card, command: String, writing requestedWriting: Bool? = nil, store: Workspace, sendDraft: Bool = false, followUp: QueuedCardMessage? = nil, remoteID: UUID? = nil) {
         guard var card = store.board.cards.first(where:{ $0.id == selectedCard.id }),
               !sendDraft || store.draftImports[card.id] == nil else { return }
+        guard card.ubuntuJob == nil else { store.error = "Сначала завершите задачу OpenCode на Ubuntu."; return }
         let pending = sendDraft ? (card.draftDocuments ?? []) : []
         let previousDocuments = card.documents ?? []
         card.documents = previousDocuments + pending

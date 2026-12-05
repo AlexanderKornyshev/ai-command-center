@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension Activity {
-    var isAgentReply: Bool { Engine(rawValue:label) != nil }
+    var isAgentReply: Bool { Engine(rawValue:label) != nil || (label == "OpenCode" && ubuntuReceipt != nil) }
 
     var isConversationEntry: Bool {
         label == "Поручение" || isAgentReply

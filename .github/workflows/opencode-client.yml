@@ -1,0 +1,15 @@
+name: OpenCode desktop client
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check card approvals, receipts and session history
+        working-directory: Ubuntu
+        run: |
+          node --check desk.js
+          bash -n install.sh
+          python3 -B -m unittest test_opencode test_card_transfer test_sessions test_pages test_material

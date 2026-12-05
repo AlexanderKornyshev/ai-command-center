@@ -2,6 +2,7 @@
 
 ## 0.7.29 (build 52) · 2026-12-02
 
+- Add the Ubuntu Job Manager route, OpenCode approvals and session history to the Mac and Ubuntu boards.
 - Added an anonymised interface screenshot to the README files.
 - Added a link to the Telegram community and support group.
 - Added a Ukrainian desktop interface and Ukrainian setup and project guides.

@@ -142,3 +142,23 @@ enum ProjectRemoteTools {
         }
     }
 }
+
+// The same pinned SSH connection as project tools. Task text goes only via stdin.
+extension ProjectRemoteTools {
+    enum UbuntuTransport {
+        static func request(_ data: Data) async throws -> Data {
+            guard data.count <= 65536 else { throw BuroError("Слишком большой запрос.") }
+            let result = try await ProjectRemoteTools.execute("/usr/bin/ssh", arguments:[
+                "-T","-oBatchMode=yes","-oStrictHostKeyChecking=yes","-oConnectTimeout=8",
+                "-oClearAllForwardings=yes","-oForwardAgent=no","-oForwardX11=no",
+                "-oPermitLocalCommand=no","-oControlMaster=no","-oControlPath=none","--","ubuntu-cable",
+                "exec /usr/bin/python3 -I -B \"$HOME/.local/opt/acc-ru/Ubuntu/opencode_jobs.py\" --card"
+            ],input:data,limit:262144,seconds:55)
+            guard result.status == 0, !result.truncated, !result.data.isEmpty else {
+                throw BuroError("Нет подтверждения Ubuntu. Проверьте соединение ubuntu-cable и обновите состояние.")
+            }
+            return result.data
+        }
+    }
+}
+typealias UbuntuTransport = ProjectRemoteTools.UbuntuTransport

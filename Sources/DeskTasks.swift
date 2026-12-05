@@ -7,6 +7,7 @@ struct DeskRunState: Equatable {
     let displayingProgress: Set<UUID>
 
     func stage(for card: Card) -> Stage {
+        if let job = card.ubuntuJob { return job.stage }
         if card.stage == .awaitingAnswer || awaiting.contains(card.id) { return .awaitingAnswer }
         if queued.contains(card.id) || (card.stage == .active && !active.contains(card.id)) { return .queued }
         return card.stage

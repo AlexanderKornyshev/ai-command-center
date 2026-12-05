@@ -121,6 +121,7 @@ struct Activity: Identifiable, Codable, Equatable {
     var attachedFiles: [String]?
     var peerCardID: UUID?
     var sentPrompt: String?
+    var ubuntuReceipt: UbuntuJob?
     var runID: UUID?
     var role: String?
     var requestedModel: String?
@@ -152,6 +153,7 @@ struct Card: Identifiable, Codable, Equatable {
     var area: UUID
     var title: String
     var sharedUbuntuAnswer: String?
+    var ubuntuJob: UbuntuJob?
     var hasCustomTitle: Bool?
     var detail = ""
     var reference = ""
@@ -268,6 +270,7 @@ struct Card: Identifiable, Codable, Equatable {
     }
 
     fileprivate mutating func recoverAfterRestart(reason: String = L("Приложение закрылось во время запуска. Проверь состояние задачи перед повтором.")) -> Bool {
+        if ubuntuJob != nil { return false }
         let interrupted = running == true || interruptedCommand != nil || queuedMessages?.isEmpty == false ||
             (activitySummary?.interruptedAtLaunch ?? (activity.last?.label == "Запуск"))
         let canRecoverQuestion = stage == .active || stage == .queued || stage == .review
@@ -662,7 +665,7 @@ final class Workspace: ObservableObject {
         return all
     }
     func canArchive(_ card: Card) -> Bool {
-        card.running != true && card.stage != .active && card.interruptedCommand == nil &&
+        card.ubuntuJob == nil && card.running != true && card.stage != .active && card.interruptedCommand == nil &&
         card.queuedMessages?.isEmpty != false && draftImports[card.id] == nil
     }
 
