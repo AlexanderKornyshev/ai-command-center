@@ -1,5 +1,9 @@
 # Changelog
 
+## Task Center updates · December 2026
+
+- Continue one card conversation across local chat, websites, and OpenCode.
+
 ## 0.7.29 (build 52) · 2026-12-02
 
 - Add the Ubuntu Job Manager route, OpenCode approvals and session history to the Mac and Ubuntu boards.

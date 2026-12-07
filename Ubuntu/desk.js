@@ -616,22 +616,6 @@ function answerLabel(mode,engine,i){
  const label=mode==='rounds'&&i>1?'Повторная проверка':engine===author(mode)?'Автор':'Проверка';
  return label+' · '+engine
 }
-function showRoles(mode,foot){
- const id=recipient(mode),writer=author(mode);
- if(!['simpleCodex','simpleClaude','simpleBoth','auto'].includes(id))return;
- const box=node('div','replyRoles');
- if(writer){
-  const reviewer=writer===CL?'Codex':CL;
-  for(const [label,name] of [[mode==='peerReview'?'Готовит файл':'Пишет',writer],['Проверяет',reviewer]]){
-   const item=node('span','',label+' — ');item.append(node('b','',name));box.append(item)
-  }
-  if(mode==='rounds')box.append(node('small','','Если есть разногласия, ИИ проверяют ответы по очереди.'))
- }else{
-  const who={simpleCodex:'Отвечает Codex',simpleClaude:'Отвечает Claude Code',simpleBoth:'Оба отвечают независимо',auto:'Ответит один ИИ по лимитам'}[id];
-  box.append(node('b','',who),node('span','','Без проверки вторым ИИ'))
- }
- foot.append(box)
-}
 function agentRoles(c){
  return ['claude','parallel','sequence','peerReview','rounds'].includes(c.mode)?c.roles:[]
 }
@@ -771,10 +755,7 @@ function modeControls(c,foot){
   }
  }
  foot.append(models);
- const access=row(row(node('span','fieldCaption','Доступ'),node('span','fixedValue','Только чтение')),row(node('span','fieldCaption','Подтверждения'),node('span','fixedValue','Запросы запрещены')));
- access.classList.add('accessLine');
- access.title='Исполнители доски работают во временной папке без инструментов: файлы проекта не меняются, подтверждать нечего. Правки проекта — режим OpenCode «Изменить файлы».';
- foot.append(access)
+
 }
 const EFFORTS={low:'Низкое',medium:'Среднее',high:'Высокое',xhigh:'Очень высокое',max:'Максимальное'};
 const ANALYZE='Разбери задачу: определи цель, ограничения, риски и что нужно уточнить. Предложи план действий. Ничего не выполняй.';
@@ -971,23 +952,32 @@ function details(){
  run.dataset.analyze=analyze?'1':'';
  input.onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();run.click()}};
  const note=node('small','grow',site?'Отправьте на сайте. Ответ добавьте вручную.':'ИИ получит текст сообщения, источники и контекст беседы.');
- note.title='При повторном запуске передаются исходное задание, последний обмен и новое поручение. При запуске читаются ссылки из сообщения. До пяти источников.';
+ note.title='Следующий исполнитель получает исходное задание, последнюю версию файла при наличии и недавние ответы. При запуске читаются ссылки из сообщения. До пяти источников.';
  if(c.mode==='peerReview')note.textContent='Оригинал сохранится. Результат — во вкладке «Файл».';
  if(c.mode==='auto')note.textContent='По остатку лимитов ответит Codex или Claude Code без дополнительных ролей.';
  const files=node('div');files.id='materials';files.style.cssText='overflow:auto;max-height:10vh';
  const modes=node('div','modelControls');modes.id='modeChoices';foot.append(modes);modeControls(c,modes);
- showRoles(c.mode,foot);
+ if(!site&&!oc){
+  note.textContent='Только чтение. '+note.textContent;
+  note.title+=' Исполнители работают во временной папке. Запросы разрешений запрещены.';
+ }
+ if(c.mode==='rounds')note.textContent+=' Первым отвечает Claude Code, затем Codex проверяет ответ.';
  if(oc){
   const choices={'':'Выберите проект…'};for(const id of S.ocProjects)choices[id]=id;
   const current=c.ocProject??S.settings.projects[c.project];
   const picker=select(choices,S.ocProjects.includes(current)?current:'',id=>{edit({ocProject:id,ocAfter:''});details()},'Проект Dev MCP');
   picker.id='ocProject';run.disabled=!picker.value||!$('ocModel')?.value;
-  const project=row(node('small','','Проект Ubuntu'),picker);project.classList.add('projectLine');foot.append(project);
+  const project=row(node('small','','Репозиторий Ubuntu'),picker);project.classList.add('projectLine');foot.append(project);
   if(c.ocWrite===true)project.append(node('small','accent','Правки и проверка в отдельной ветке GitHub. Без слияния.'));
   note.textContent='До 6 000 байт с контекстом. Возможна оплата API.';
  }
  foot.classList.add('draftControls');
  shortcuts.classList.add('draftActions');shortcuts.append(row(save,run));
+ if(allTurns(c).some(t=>answers(t).length)){
+  const version=allTurns(c).some(t=>file(t));
+  note.textContent='В запрос войдут исходное поручение, '+(version?'последняя версия файла и ':'')+'ответы из чата. '+note.textContent;
+ }
+ if(oc&&!$('ocProject').value)note.textContent='Выберите репозиторий Ubuntu. '+note.textContent;
  note.className='draftNote';
  foot.append(files,input);if(!site)foot.append(quickReplies());foot.append(shortcuts,note);materials();
  if(tab===0&&c.turns?.length)body.scrollTop=body.scrollHeight;

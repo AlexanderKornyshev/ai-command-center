@@ -11,7 +11,6 @@ struct CardDetail: View {
     private let openRelated: (Card) -> Void
     @ViewState private var transfer: HandoffRequest?
     @ViewState var tab = "Чат"
-    @ViewState var showOptions = false
     @ViewState var saveKnowledge = false
     @ViewState var knowledge = ""
     @ViewState private var draftText: String
@@ -97,7 +96,7 @@ struct CardDetail: View {
         Binding(get:{ draftText },set:{ value in draftText = value; store.setDraft(value,for:card.id) })
     }
     private func send(allowEmpty: Bool = false) {
-        guard tab != "OpenCode", card.ubuntuJob == nil, store.draftImports[card.id] == nil else { return }
+        guard route == .native, card.ubuntuJob == nil, store.draftImports[card.id] == nil else { return }
         let runWithoutMessage = allowEmpty && !voice.busy && !busy
         voice.finishForSend { sendDraft(allowEmpty:runWithoutMessage) }
     }
@@ -216,17 +215,14 @@ struct CardDetail: View {
                 } label:{ Label(L("Связанные задачи · ") + String(related.count),systemImage:"link") }
                 .menuStyle(.borderlessButton).fixedSize()
             }
-            Picker(L("Раздел карточки"),selection:$tab) { ForEach(["Чат","Постановка","OpenCode","Результат","История"],id:\.self){Text(L($0))} }.pickerStyle(.segmented).labelsHidden()
+            Picker(L("Раздел карточки"),selection:$tab) { ForEach(["Чат","Постановка","Результат","История"],id:\.self){Text(L($0))} }.pickerStyle(.segmented).labelsHidden()
             if let id = visibleUnreadResult {
                 Button {
                     store.markResultViewed(id,on:card.id)
                 } label:{ Label(L("Отметить просмотренным"),systemImage:"eye") }
                     .buttonStyle(SoftButton()).frame(maxWidth:.infinity,alignment:.trailing)
             }
-            if tab == "OpenCode" {
-                UbuntuCardPanel(store: store, agents: agents, card: card, projectName: project.name, draft: draft)
-                    .id(card.id)
-            } else if tab == "Чат" {
+            if tab == "Чат" {
                 CardConversation(card:card,area:area,projectFolder:project.folder,profile:store.profile,
                                  runActivity:agents.conversationActivity(for:card))
             } else {
@@ -274,12 +270,13 @@ struct CardDetail: View {
                     }.padding(15).frame(maxWidth:.infinity,alignment:.leading)
                 }.frame(maxWidth:.infinity,maxHeight:.infinity).background(Color.panel,in:RoundedRectangle(cornerRadius:11))
             }
-            if tab != "OpenCode" {
-                if let job = card.ubuntuJob {
-                    Button("OpenCode · Ubuntu · " + job.title + "   ›") { tab = "OpenCode" }
-                        .buttonStyle(SoftButton())
-                } else { localComposer }
-            }
+            routePicker
+            if route == .openCode {
+                UbuntuCardPanel(store:store,agents:agents,card:card,projectName:project.name,draft:draft)
+                    .id(card.id).frame(maxHeight:340)
+            } else if route.website != nil {
+                WebsiteChatComposer(store:store,card:card,route:route,draft:draft)
+            } else { localComposer }
             UbuntuObserver(store: store, card: card)
         }.padding(17).frame(maxWidth:.infinity,maxHeight:.infinity)
         .onChange(of:card.draft) { _,value in draftText = value }
@@ -311,6 +308,52 @@ struct CardDetail: View {
     }
 
 
+    private var route: CardChatRoute {
+        card.ubuntuJob != nil ? .openCode : card.chatRoute ?? .native
+    }
+    private var routeSelection: Binding<String> {
+        Binding(get: {
+            if route != .native { return route.rawValue }
+            if card.team == .single { return card.engine.rawValue }
+            return card.team?.rawValue ?? "inherit"
+        }, set: { choice in
+            guard card.ubuntuJob == nil, !agents.scheduled(card.id), !voice.busy,
+                  card.stage != .awaitingAnswer else { return }
+            store.edit(card.id) { updated in
+                if let target = CardChatRoute(rawValue:choice), target != .native {
+                    updated.chatRoute = target
+                    return
+                }
+                updated.chatRoute = .native
+                if let engine = Engine(rawValue:choice) {
+                    updated.team = .single
+                    updated.engine = engine
+                } else { updated.team = TeamMode(rawValue:choice) }
+                if !(updated.team ?? area?.team ?? .single).supportsWriting {
+                    if updated.fileEdits == true { updated.fileEdits = nil }
+                    updated.fileAccessOverrides = updated.fileAccessOverrides?.filter { $0.value == .readOnly }
+                }
+            }
+            tab = "Чат"
+        })
+    }
+
+    private var routePicker: some View {
+        Picker("Режим",selection:routeSelection) {
+            Section("Чаты на сайте") {
+                ForEach([CardChatRoute.chatGPT,.claudeWeb],id:\.self) { Text($0.title).tag($0.rawValue) }
+            }
+            Section("Исполнители и проверки") {
+                Text(L("Как у агента") + " · " + (area?.team ?? .single).title).tag("inherit")
+                ForEach(Engine.allCases) { Text("Только " + $0.rawValue).tag($0.rawValue) }
+                ForEach(TeamMode.allCases.filter { $0 != .single }) { Text($0.title).tag($0.rawValue) }
+            }
+            Section("Проект Ubuntu") { Text(CardChatRoute.openCode.title).tag(CardChatRoute.openCode.rawValue) }
+        }.pickerStyle(.menu).frame(maxWidth:.infinity,alignment:.leading)
+            .disabled(agents.scheduled(card.id) || card.ubuntuJob != nil || voice.busy || card.stage == .awaitingAnswer)
+            .accessibilityIdentifier("card-chat-mode")
+    }
+
     @ViewBuilder private var localComposer: some View {
             Divider()
             if let requests = agents.approvals[card.id], let request = requests.first {
@@ -332,10 +375,6 @@ struct CardDetail: View {
                 Spacer(minLength:0)
             }
             HStack {
-                Button { showOptions.toggle() } label:{
-                    Label(mode == .automatic ? mode.title : worker.rawValue + " · " + mode.title,systemImage:"slider.horizontal.3")
-                        .font(.system(size:13)).lineLimit(1)
-                }.buttonStyle(.plain).foregroundStyle(Color.muted).help(L("Настройки запуска"))
                 Spacer()
                 if let timer = agents.started[card.id] {
                     RunClock(timer:timer,worked:card.workedTime)
@@ -370,25 +409,12 @@ struct CardDetail: View {
                     }
                 }
             }
-            if showOptions {
+            if mode != .single {
                 HStack { Spacer(minLength:0)
                     Picker(mode == .automatic ? L("Резервный исполнитель") : L("Исполнитель"),selection:Binding(get:{ worker },set:{ engine in store.edit(card.id){ if mode == .peerReview { $0.reviewWorker = engine } else { $0.engine = engine } } })){ ForEach(Engine.allCases){ Text($0.rawValue).tag($0) } }.fixedSize().disabled(busy)
                         .help(mode == .automatic ? L("При равных оценках или отсутствии данных по обоим сервисам.") : L("Исполнитель задачи"))
                 }
                 HStack(spacing:12) {
-                    Picker(L("Режим запуска"),selection:Binding(get:{ card.team },set:{ team in
-                        store.edit(card.id) { updated in
-                            updated.team = team
-                            let preferred = team ?? area?.team ?? .single
-                            if !preferred.supportsWriting {
-                                if updated.fileEdits == true { updated.fileEdits = nil }
-                                updated.fileAccessOverrides = updated.fileAccessOverrides?.filter { $0.value == .readOnly }
-                            }
-                        }
-                    })) {
-                        Text(L("Как у агента")).tag(nil as TeamMode?)
-                        ForEach(TeamMode.allCases) { Text($0.title).tag(Optional($0)) }
-                    }.fixedSize()
                     if preferred == .rounds {
                         Stepper(L("Максимум раундов: ") + String(limit),value:Binding(get:{ limit },set:{ n in store.edit(card.id){ $0.rounds = n } }),in:TeamMode.limits).fixedSize()
                     }

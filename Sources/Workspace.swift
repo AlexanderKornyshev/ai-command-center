@@ -154,6 +154,9 @@ struct Card: Identifiable, Codable, Equatable {
     var title: String
     var sharedUbuntuAnswer: String?
     var ubuntuJob: UbuntuJob?
+    var chatRoute: CardChatRoute?
+    var pendingWebsiteQuestions: [String:String]?
+    var websiteAnswerDrafts: [String:String]?
     var hasCustomTitle: Bool?
     var detail = ""
     var reference = ""

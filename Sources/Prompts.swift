@@ -190,7 +190,10 @@ extension Area {
     }
     func render(card: Card, project: String, command: String, writing: Bool, documents: String = "") -> String {
         let pending = Set((card.queuedMessages ?? []).map(\.id))
-        let history = card.visibleActivity.lazy.filter { !pending.contains($0.id) }.suffix(16)
+        let recent = card.visibleActivity.filter { !pending.contains($0.id) }.suffix(16)
+        let recentIDs = Set(recent.map(\.id))
+        let retained = card.continuationEntries.filter { !recentIDs.contains($0.id) }
+        let history = (retained + recent)
             .map { "\($0.label)\n\($0.text.prefix(12000))" }.joined(separator:"\n\n")
         let template = prompt(.template)
         let rendered = PromptText.fill(template, [

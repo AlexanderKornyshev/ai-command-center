@@ -194,7 +194,8 @@ struct Desk: View {
                 }
             case .newCard(let stage):
                 if let p = project, let first = p.areas.first { CardForm(project:p,area:areaID ?? first.id,voice:voice) { name,detail,area,files,launch in
-                    let card = Card(project:p.id,area:area,title:name,detail:detail,stage:stage)
+                    var card = Card(project:p.id,area:area,title:name,detail:detail,stage:stage)
+                    if !launch && files.isEmpty { card.chatRoute = .chatGPT }
                     try await store.saveAttachments(files,for:card,to:.newCard)
                     selection = card.id
                     if launch { agents.launchNewCard(card,store:store) }

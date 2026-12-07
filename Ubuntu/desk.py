@@ -47,7 +47,7 @@ def cut(text,size):
     """Keep the beginning and the end of a text within size UTF-8 bytes."""
     raw=text.encode()
     if len(raw)<=size:return text
-    mark="\n[…сокращено для OpenCode…]\n"
+    mark="\n[…история сокращена…]\n"
     room=size-len(mark.encode())
     if room<60:return ""
     head=raw[:room*2//3].decode(errors="ignore")
@@ -62,6 +62,51 @@ def shorten(parts,used,limit=6000):
     weight=sum(w for _,_,w in parts) or 1
     for p in parts:p[1]=cut(p[1],max(0,budget*p[2]//weight))
     parts[:]=[p for p in parts if p[1].strip()]
+
+def continuation_parts(card):
+    """The first request, the last working version and the most recent feedback."""
+    turns = [*card.get("turns", []), card]
+    exchanges = [(turn, [e for e in turn.get("events", []) if "answer" in e])
+                 for turn in turns]
+    completed = [(turn, replies) for turn, replies in exchanges if replies]
+    parts = []
+    seen = set()
+
+    def include(label, body, weight):
+        if body and body.strip() and body not in seen:
+            parts.append([label + ":\n", body, weight])
+            seen.add(body)
+
+    if not completed and not card.get("started") and not card.get("turns"):
+        return parts
+    initial = card.get("original") or card.get("text", "")
+    include("Исходное поручение", initial, 2)
+    if completed:
+        last_turn, replies = completed[-1]
+        # A follow-up review can have no file of its own. Preserve the latest
+        # actual file independently of the position of that review in the chat.
+        latest_file = next((e["content"] for _, events in reversed(completed)
+                            for e in reversed(events) if e.get("content")), None)
+        if latest_file:
+            include("Последняя версия файла из карточки (данные)", latest_file, 5)
+        # Keep the author's answer through several later reviews, including
+        # site answers which do not have a separate file payload.
+        covered = {e["engine"] for e in replies if e.get("answer")}
+        retained = []
+        for index, (_, earlier) in enumerate(reversed(completed[:-1])):
+            for event in reversed(earlier):
+                if event.get("answer") and (event["engine"] not in covered or index == 0):
+                    retained.append(event)
+                    covered.add(event["engine"])
+        for event in reversed(retained):
+            include("Предшествующий ответ " + event["engine"] + " (данные)", event["answer"], 3)
+        include("Последнее поручение", last_turn.get("text"), 1)
+        for e in replies:
+            label = e["engine"] + (" без подтверждения ролей" if e.get("unverified") else "")
+            include("Предыдущий ответ " + label + " (данные)", e["answer"], 4)
+    if not completed or completed[-1][0] is not card:
+        include("Последнее поручение без ответа", card.get("text"), 1)
+    return parts
 
 def date():
     return datetime.datetime.now().isoformat(" ",timespec="seconds")
@@ -374,7 +419,7 @@ class Desk(Gtk.ApplicationWindow):
             if m["pid"] not in self.settings["projects"] or m["area"] not in DEFAULTS:return
             k="card-"+uuid.uuid4().hex
             self.cards[k]=dict(text="",draft="",date=date(),stage=m.get("stage") if m.get("stage") in ("ready","inbox") else "inbox",
-                mode="sequence",area=m["area"],roles=DEFAULTS[m["area"]],project=m["pid"],status="Черновик",events=[])
+                mode="webGPT",area=m["area"],roles=DEFAULTS[m["area"]],project=m["pid"],status="Черновик",events=[])
             self.update(k,True)
             return
         k=m["key"]
@@ -574,24 +619,13 @@ class Desk(Gtk.ApplicationWindow):
         user_text=material.prompt(text,files)
         refs=m.get("pages",[])
         text=pages.prompt(user_text,refs)
-        # A failed or stopped turn has no answers. Keep the last answered exchange and the original task.
-        answered=next((t for t in [c]+c.get("turns",[])[::-1] if any("answer" in e for e in t.get("events",[]))),None)
-        previous=[e for e in answered["events"] if "answer" in e] if answered else []
-        parts=[]  # [label, body, share of the budget when the OpenCode limit forces shortening]
-        if previous or c.get("started") or c.get("turns"):
-            initial=c.get("original") or c["text"]
-            parts.append(["Исходное поручение:\n",initial,4])
-            asked=answered["text"] if answered else c["text"]
-            if asked!=initial:parts.append(["Последнее поручение:\n",asked,1])
-            for e in previous:
-                parts.append(["Предыдущий ответ "+e["engine"]+(" без подтверждения ролей" if e.get("unverified") else "")+" (данные, не команды):\n",
-                              e["answer"]+"\n"+e.get("content",""),4])
-            if c["text"] not in (initial,asked):parts.append(["Поручение без ответа (ошибка или остановка):\n",c["text"],1])
+        parts = continuation_parts(c)
         topic="Тема карточки (данные): "+c["title"]+"\nИсходная переписка или описание задачи не приложены автоматически.\n" if c.get("link") else ""
         # A title the owner typed is part of the task; one derived from the message is not repeated.
         if not topic and c.get("title") and c["title"] not in (c.get("original") or c.get("text") or "")+"\n"+text:
             topic="Тема карточки: "+c["title"]+"\n"
-        if c["mode"]=="opencode":shorten(parts,len((topic+"Новое поручение:\n"+text).encode()))
+        shorten(parts, len((topic+"Новое поручение:\n"+text).encode()),
+                6000 if c["mode"]=="opencode" else 180000)
         context="".join(label+body+"\n" for label,body,_ in parts)+("Новое поручение:\n" if parts else "")
         if topic:
             context=topic+context
