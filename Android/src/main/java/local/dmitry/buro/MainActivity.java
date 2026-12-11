@@ -99,8 +99,14 @@ public final class MainActivity extends ComponentActivity {
                         try {
                             JSONObject json = new JSONObject(message.getData());
                             if ("scan".equals(json.getString("kind"))) {
-                                scanner.launch(new ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                    .setPrompt(ubuntu != null ? "Наведите камеру на QR-код на Ubuntu" : "Point the camera at the QR code on your Mac").setBeepEnabled(false));
+                                ScanOptions options = new ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                    .setBeepEnabled(false);
+                                if (ubuntu != null) {
+                                    options.setOrientationLocked(false);
+                                } else {
+                                    options.setPrompt("Point the camera at the QR code on your Mac");
+                                }
+                                scanner.launch(options);
                             } else {
                                 if (ubuntu != null) ubuntu.receive(json);
                                 else receive(json);

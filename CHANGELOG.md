@@ -5,6 +5,10 @@
 - Continue one card conversation across local chat, websites, and OpenCode.
 - Manage projects and cards from the Russian context menu.
 
+## Android 0.8.1 (build 27) · 2026-12-11
+
+- Scan Ubuntu pairing codes in portrait with a visible square that matches the camera's decoding area.
+
 ## Android 0.8.0 (build 26) · 2026-12-11
 
 - Pair the Android Ubuntu edition directly with the desktop over private Wi-Fi or Tailscale, view active work and role reports, and confirm OpenCode jobs through the existing Job Manager.
