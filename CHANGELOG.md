@@ -3,6 +3,7 @@
 ## Task Center updates · December 2026
 
 - Continue one card conversation across local chat, websites, and OpenCode.
+- Manage projects and cards from the Russian context menu.
 
 ## 0.7.29 (build 52) · 2026-12-02
 

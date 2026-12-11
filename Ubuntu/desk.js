@@ -215,6 +215,7 @@ function queueTask(k){
 }
 function create(stage='inbox'){
  flush();
+ if(!pid)return newProject();
  const add=area=>post('new',{area,pid,stage});
  if(group)return add(group);
  const d=modal('Выберите направление');
@@ -224,7 +225,7 @@ function create(stage='inbox'){
  }
 }
 function modal(t){
- flush();const d=$('modal');if(d.open)d.close();d.replaceChildren(row(node('h2','grow',t),btn('×',()=>d.close(),'bare','Закрыть')));d.showModal();return d;
+ flush();const d=$('modal');if(d.open)d.close();delete d.dataset.editing;d.replaceChildren(row(node('h2','grow',t),btn('×',()=>d.close(),'bare','Закрыть')));d.showModal();return d;
 }
 function nameBox(t,value,action){
  const d=modal(t),i=node('input');i.type='text';i.value=value;i.maxLength=100;
@@ -248,12 +249,111 @@ function statistics(){
 function navBtn(icon,t,action,selected=false,num=null){
  const el=btn('',action,'nav '+(selected?'selected':''));el.append(node('i','',icon),node('span','grow cut',t));if(num!=null)el.append(node('small','',num));return el;
 }
+function newProject(){nameBox('Новый проект','',name=>post('project',{name}))}
+function renameProject(id){nameBox('Название проекта',S.settings.projects[id],name=>post('project',{pid:id,name}))}
+function removeTask(k){flush();post('delete',{key:k})}
+function renameTask(k){
+ nameBox('Название задачи',title(S.cards[k]),title=>{
+  if(!S.cards[k])return;
+  edit({title},k);draw();if(key===k)details()
+ })
+}
+function taskChoices(k){
+ const c=S.cards[k];
+ const items=[['Открыть задачу',()=>{if(pid!==c.project){pid=c.project;resetFilters()}pick(k)}]];
+ if(c.link)items.push(['Открыть источник',()=>post('origin',{key:k})]);
+ if(S.busy.includes(k))return items;
+ items.push(['Переименовать…',()=>renameTask(k)],
+  [c.star?'Убрать из избранного':'В избранное',()=>{
+   edit({star:!c.star},k);narrow(filter,group);if(key===k)details()
+  }],
+  ['Направление и проект…',()=>{pick(k);more(c)}],
+  [c.archive?'Вернуть на доску':'В архив',()=>{
+   edit({archive:!c.archive},k);narrow(filter,group)
+  }],['Удалить задачу…',()=>removeTask(k),'danger']);
+ return items
+}
+function projectChoices(id){
+ if(!id)return [['Новый проект…',newProject]];
+ return [['Открыть проект',()=>changeProject(id)],
+  ['Новая задача…',()=>{changeProject(id);create()}],
+  ['Переименовать проект…',()=>renameProject(id)],
+  ['Убрать проект из Центра…',()=>{flush();post('removeProject',{pid:id})},'danger']]
+}
+function closeMenu(){$('contextMenu')?.remove()}
+function showMenu(target,x,y,keyboard=false){
+ closeMenu();
+ if(!S)return;
+ const input=target.closest('input[type="text"],input[type="search"],input:not([type]),textarea,[contenteditable="true"]');
+ const picker=target.closest('select');
+ const selected=!!window.getSelection()?.toString().trim()||!!(input&&input.selectionStart!==input.selectionEnd);
+ const task=target.closest('[data-task]'),project=target.closest('[data-project]'),button=target.closest('button');
+ let choices=[];
+ if(input||selected&&!task&&!project){
+  if(input&&!input.contains(document.activeElement))input.focus();
+  const command=(name,cmd)=>[name,()=>post('clipboard',{command:cmd})];
+  if(selected)choices.push(command('Копировать','Copy'));
+  if(input&&!input.readOnly){
+   if(selected)choices.push(command('Вырезать','Cut'));
+   choices.push(command('Вставить','Paste'),command('Отменить ввод','Undo'))
+  }
+  choices.push(command('Выделить всё','SelectAll'))
+ }else if(picker){
+  if(picker.disabled)return;
+  for(const opt of picker.options){
+   if(opt.disabled||opt.hidden)continue;
+   choices.push([(opt.selected?'✓ ':'')+opt.label,()=>{
+    if(opt.selected||!picker.isConnected)return;
+    picker.value=opt.value;picker.dispatchEvent(new Event('change',{bubbles:true}))
+   }])
+  }
+ }else if(task)choices=taskChoices(task.dataset.task);
+ else if(project)choices=projectChoices(project.dataset.project);
+ else if(button&&button.closest('#nav,#teams,#tabs')){
+  choices=[['Открыть «'+(button.querySelector('span.grow,strong')||button).textContent.trim()+'»',()=>button.click()]]
+ }else if(target.closest('#details')&&card()&&!webSession)choices=taskChoices(key);
+ else if(!$('modal').open){
+  if(pid)choices.push(['Новая задача…',()=>create()]);
+  choices.push(['Новый проект…',newProject],['Обновить доску',()=>$('update').click()],['Статистика',statistics])
+ }
+ if(!choices.length)return;
+ const menu=node('div','contextMenu');menu.id='contextMenu';menu.setAttribute('role','menu');
+ menu.onmousedown=e=>e.preventDefault();
+ for(const [label,action,cls] of choices){
+  const b=btn(label,()=>{closeMenu();action()},cls);b.setAttribute('role','menuitem');menu.append(b)
+ }
+ ($('modal').open?$('modal'):document.body).append(menu);
+ menu.style.left=Math.max(6,Math.min(x,innerWidth-menu.offsetWidth-6))+'px';
+ menu.style.top=Math.max(6,Math.min(y,innerHeight-menu.offsetHeight-6))+'px';
+ if(keyboard&&!input)menu.firstChild.focus()
+}
+document.addEventListener('contextmenu',e=>{e.preventDefault();showMenu(e.target,e.clientX,e.clientY)});
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('#contextMenu'))closeMenu()},true);
+document.addEventListener('keydown',e=>{
+ const menu=$('contextMenu');
+ if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){
+  e.preventDefault();const box=e.target.getBoundingClientRect();showMenu(e.target,box.left,box.bottom,true);return
+ }
+ if(!menu)return;
+ if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeMenu()}
+ else if(e.key==='Tab')closeMenu();
+ else if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+  e.preventDefault();
+  const buttons=[...menu.children],i=buttons.indexOf(document.activeElement);
+  buttons[(i+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length].focus()
+ }
+},true);
+window.addEventListener('blur',closeMenu);
+window.addEventListener('resize',closeMenu);
+document.addEventListener('scroll',e=>{if(e.target!==$('contextMenu'))closeMenu()},true);
 function draw(){
+ closeMenu();
  const list=projectCards(),items=list.filter(([,c])=>!c.archive),nav=$('nav');
- $('project').textContent=S.settings.projects[pid];$('project').title='Переименовать проект';
+ $('project').textContent=S.settings.projects[pid]||'Создайте проект';$('project').title=pid?'Переименовать проект':'Новый проект';
+ $('project').dataset.project=pid;$('create').textContent=pid?'＋ Новая задача':'＋ Новый проект';
  $('counts').textContent='Направлений  2     /     Ролей  7     /     Задач  '+items.length;
  $('starred').textContent=star?'★':'☆';$('starred').classList.toggle('on',star);
- const projects=caption('Проекты');projects.append(btn('＋',()=>nameBox('Новый проект','',name=>post('project',{name})),'','Добавить проект'));
+ const projects=caption('Проекты');projects.append(btn('＋',newProject,'','Добавить проект'));
 const now=Object.entries(S.cards).filter(([k])=>S.busy.includes(k));
  nav.replaceChildren(navBtn('▥','Статистика',statistics),navBtn('▤','Архив задач',()=>narrow('archive',null),filter==='archive',list.length-items.length));
  if(now.length){
@@ -261,11 +361,13 @@ const now=Object.entries(S.cards).filter(([k])=>S.busy.includes(k));
   for(const [k,c] of now){
    const all=c.oc?(c.oc.sessions||[]):team(c,true).flatMap(a=>[a,...a.children]);
    const b=navBtn('●',title(c),()=>{flush();pid=c.project;resetFilters();pick(k)},k===key,all.filter(a=>a.state==='running').length+'/'+all.length);
-   b.classList.add('liveNav');b.title=S.settings.projects[c.project]+' · '+c.status;nav.append(b)
+   b.dataset.task=k;b.classList.add('liveNav');b.title=S.settings.projects[c.project]+' · '+c.status;nav.append(b)
   }
  }
  nav.append(projects);
- for(const [id,t] of Object.entries(S.settings.projects))nav.append(navBtn('▱',t,()=>changeProject(id),pid===id));
+ for(const [id,t] of Object.entries(S.settings.projects)){
+  const item=navBtn('▱',t,()=>changeProject(id),pid===id);item.dataset.project=id;nav.append(item)
+ }
  nav.append(navBtn('＋','Добавить чат',addChat),caption('В проекте'),navBtn('⊞','Все задачи',()=>{resetFilters();narrow('all',null)},filter==='all'&&!group,items.length),
   navBtn('◎','На проверке',()=>narrow('review',null),filter==='review',items.filter(([,c])=>c.stage==='review').length),caption('Направления'));
  $('teams').replaceChildren();
@@ -307,6 +409,7 @@ const now=Object.entries(S.cards).filter(([k])=>S.busy.includes(k));
   }
   for(const [k,c] of rows){
    const b=btn('',()=>pick(k),'tile '+style(c.area)+(k===key?' selected':'')+(S.busy.includes(k)?' live':''));
+   b.dataset.task=k;
    b.draggable=!S.busy.includes(k);b.ondragstart=e=>e.dataTransfer.setData('text/plain',k);
    b.append(row(node('span','ref grow',ref(k)),node('span','muted',c.star?'★':'↗')),node('b','',title(c)),row(avatar(c.area),node('span','pill cut',c.area)));
    if(metrics(c))b.append(node('small','',metrics(c)));
@@ -797,16 +900,18 @@ function dictateButton(){
  return btn('🎤 Диктовать',()=>{flush();post('dictate',{key})},'','Офлайн-распознавание речи (Vosk). Звук не покидает компьютер. До 5 минут.')
 }
 function more(c){
+ const k=key;
  const d=modal('Настройки задачи');
+ d.dataset.editing=k;
  d.append(node('p','muted','Направление и проект'),row(select({[DEV]:DEV,[EDIT]:EDIT},c.area,area=>{
-  edit({area,roles:S.defaults[area]});d.close();resetFilters();pick(key)},'Направление'),
-  select(S.settings.projects,pid,project=>{edit({project});pid=project;d.close();resetFilters();pick(key)},'Проект')));
- const buttons=row(btn('Переименовать',rename),btn(c.archive?'Вернуть на доску':'В архив',()=>{
-  edit({archive:!c.archive});d.close();narrow(filter,group)
- }),btn('Удалить',()=>{d.close();post('delete')},'danger'));
+  edit({area,roles:S.defaults[area]},k);d.close();resetFilters();pick(k)},'Направление'),
+  select(S.settings.projects,pid,project=>{edit({project},k);pid=project;d.close();resetFilters();pick(k)},'Проект')));
+ const buttons=row(btn('Переименовать',()=>renameTask(k)),btn(c.archive?'Вернуть на доску':'В архив',()=>{
+  edit({archive:!c.archive},k);d.close();narrow(filter,group)
+ }),btn('Удалить задачу…',()=>{d.close();removeTask(k)},'danger'));
  buttons.classList.add('foot');d.append(buttons);
 }
-function rename(){nameBox('Название задачи',title(card()),title=>{edit({title});draw();details()})}
+function rename(){renameTask(key)}
 function draft(t){
  const c=card();c.draft=t;dirty=key;clearTimeout(timer);
  const run=$('runButton');if(run&&run.dataset.analyze)run.textContent=t.trim()?run.dataset.label:'Разобрать задачу';
@@ -902,6 +1007,7 @@ function agentDots(c){
 function details(){
  const el=$('details'),c=card();
  el.replaceChildren();
+ if(!pid){const e=node('div','empty');e.append(node('h2','','Нет проектов'),btn('＋ Новый проект',newProject,'primary'));el.append(e);return}
  if(!c){const e=node('div','empty');e.append(node('h2','','Выберите задачу'),node('p','','Или создайте новую в этом проекте.'),btn('＋ Новая задача',()=>create(),'primary'));el.append(e);return}
  if(webSession){webPanel(c,el);return}
  const live=S.busy.includes(key),area=c.area;
@@ -987,7 +1093,7 @@ function theme(){document.documentElement.classList.toggle('light',S.settings.th
 function width(n){document.documentElement.style.setProperty('--width',Math.max(32,Math.min(n,52))+'%')}
 function receive(x){
  if(x.event==='init'){
-  S=x;pid=S.settings.project||'home';theme();width(S.settings.width||44);
+  S=x;pid=S.settings.projects[S.settings.project]?S.settings.project:Object.keys(S.settings.projects)[0]||'';theme();width(S.settings.width||44);
   const rows=shown();pick(rows.some(([k])=>k===S.settings.selected)?S.settings.selected:rows[0]?.[0]);renderLimits()
  }else if(x.event==='models'){
   if(!S||JSON.stringify([S.codexModels,S.ocModels,S.ocSpecialists,S.ocChains])===JSON.stringify([x.codexModels,x.ocModels,x.ocSpecialists,x.ocChains]))return;
@@ -1038,10 +1144,15 @@ function receive(x){
     if(pos&&$('content'))$('content').scrollTop=pos
    }
   }
- }else if(x.event==='deleted'){delete S.cards[x.key];pick(shown()[0]?.[0])}
+ }
  else if(x.event==='sync'||x.event==='sources')$(x.event).textContent=x.state;
  else if(x.event==='changed'){
   flush();S.settings.projects=x.projects;
+  for(const k of x.detached||[]){
+   if($('modal').open&&$('modal').dataset.editing===k)$('modal').close();
+   delete S.cards[k]
+  }
+  if(!x.projects[pid]){pid=Object.keys(x.projects)[0]||'';resetFilters()}
   for(const [k,c] of Object.entries(x.cards)){
    if(S.cards[k]?.draft!==undefined)c.draft=S.cards[k].draft;
    S.cards[k]=c
@@ -1060,7 +1171,7 @@ function receive(x){
  else if(x.event==='close'){flush();post('closed')}
 }
 $('create').onclick=()=>create();
-$('project').onclick=()=>nameBox('Название проекта',S.settings.projects[pid],name=>post('project',{pid,name}));
+$('project').onclick=()=>pid?renameProject(pid):newProject();
 $('starred').onclick=()=>{star=!star;narrow(filter,group)};
 $('theme').onclick=()=>{prefs({theme:S.settings.theme==='light'?'dark':'light'});theme()};
 $('search').oninput=()=>narrow(filter,group);

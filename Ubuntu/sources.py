@@ -12,7 +12,7 @@ def valid(link):
 def ident(text):
     return uuid.uuid5(uuid.NAMESPACE_URL,text).hex
 
-def attach(rows,projects,cards,date):
+def attach(rows,projects,cards,date,removed=()):
     changed=set()
     for item in rows:
         u=item['url']
@@ -21,6 +21,7 @@ def attach(rows,projects,cards,date):
         gh=u.startswith("https://github.com/")
         name=u.split('/')[4] if gh else 'Редакция · чаты'
         pid=ident('/'.join(u.split('/')[:5]) if gh else 'editorial')
+        if 'p'+pid in removed or 'c'+key[5:] in removed:continue
         projects.setdefault(pid,name)
         state=item.get('state','open') if gh else 'chat'
         if key in cards:
@@ -58,7 +59,7 @@ def github(cfg):
 def pid(p):
     return p if re.fullmatch('[0-9a-f]{32}',p) else ident('project:'+p)
 
-def snapshot(projects,cards):
+def snapshot(projects,cards,removed=()):
     rows={'p'+pid(k):dict(name=v) for k,v in projects.items()}
     for k,c in cards.items():
         uid=k.removeprefix('card-')
@@ -71,6 +72,8 @@ def snapshot(projects,cards):
                 r['ubuntu']=e['engine']+' · '+e['answer'][:30000]
                 break
         rows['c'+uid]=r
+    for k in removed:
+        if re.fullmatch('[pc][a-f0-9]{32}',k):rows[k]={'removed':'1'}
     return rows
 
 def exchange(cfg,base,current):
@@ -81,17 +84,26 @@ def exchange(cfg,base,current):
         input=json.dumps(dict(base=base,local=current),ensure_ascii=False).encode(),capture_output=True,check=True,timeout=16)
     return json.loads(p.stdout)
 
-def apply(rows,projects,cards,date):
+def remove(keys,projects,cards):
+    """Detach local entries. The original card files and external sources stay intact."""
+    for p in list(projects):
+        if 'p'+pid(p) in keys:del projects[p]
+    detached=[k for k,c in cards.items() if 'c'+k[5:] in keys or 'p'+pid(c['project']) in keys]
+    for k in detached:del cards[k]
+    return detached
+
+def apply(rows,projects,cards,date,removed=()):
     ids={pid(k):k for k in projects}
     touched=set()
     for k,r in rows.items():
         if not re.fullmatch(r'[pc][0-9a-f]{32}',k):raise ValueError()
-        if k[0]=='p':
+        if k[0]=='p' and k not in removed and r.get('removed')!='1':
             p=ids.setdefault(k[1:],k[1:])
             projects[p]=r['name']
     for k,r in rows.items():
-        if not k.startswith('c'):continue
+        if not k.startswith('c') or k in removed or r.get('removed')=='1':continue
         key='card-'+k[1:]
+        if 'p'+r['pid'] in removed:continue
         area=r["area"]
         if area not in DEFAULTS or r['pid'] not in ids or r['stage'] not in ('inbox','ready','review','done'):continue
         c=cards.get(key)

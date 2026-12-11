@@ -11,10 +11,16 @@ def merge(remote, base, local):
     for key,row in local.items():
         if key[0] not in 'pc' or uuid.UUID(key[1:]).hex != key[1:]:
             raise ValueError("invalid record")
-        if set(row)-{"name","pid","area","title","stage","star","archive","link","ref","mac","ubuntu"}:
+        if set(row)-{"name","pid","area","title","stage","star","archive","link","ref","mac","ubuntu","removed"}:
             raise ValueError("invalid fields")
+        # A stale client must never undo a confirmed removal on the other device.
+        if "removed" in row and row["removed"]!="1":raise ValueError("invalid removal")
         old=base.get(key,{})
         current=remote.setdefault(key,{})
+        if current.get("removed")=="1":continue
+        if row.get("removed")=="1":
+            current["removed"]="1"
+            continue
         for field,value in row.items():
             if not isinstance(value,str):raise ValueError("invalid field")
             if old.get(field)==value or current.get(field)==value:continue

@@ -146,6 +146,10 @@ struct ArchivePanel: View {
                                 Text(row.date,format:.dateTime.day().month().year()).fixedSize()
                             }.font(.caption).foregroundStyle(Color.muted)
                         }.padding(.vertical,4).tag(row.id)
+                        .contextMenu {
+                            Button("Открыть задачу") { selection = row.id }
+                            Button("Удалить задачу…",role:.destructive) { store.confirmRemoval(row.id) }
+                        }
                     }
                 }.listStyle(.sidebar).accessibilityIdentifier("archive-results")
             }
@@ -219,6 +223,10 @@ struct ArchivePanel: View {
             let found = try store.archivedRows(project:request.project,query:request.query,limit:pageSize+1,offset:request.page*pageSize)
             if found.isEmpty, request.page > 0 { page = max(0,request.page-1); return }
             rows = Array(found.prefix(pageSize))
+            if let id = selection, !rows.contains(where:{ $0.id == id }) {
+                selection = nil
+                selectedTask = nil
+            }
             canAdvance = found.count > pageSize
         } catch { issue = error.localizedDescription }
     }

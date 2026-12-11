@@ -173,9 +173,11 @@ class Desk(Gtk.ApplicationWindow):
         self.asof=0
         migrate()
         self.settings=json.loads((DATA/"settings.json").read_text())
+        self.removed=set(self.settings.get("removed",[]))
         self.cards={}
         for p in sorted(DATA.glob("card-*.json")):
             c=json.loads(p.read_text())
+            if "c"+p.stem[5:] in self.removed or "p"+sources.pid(c["project"]) in self.removed:continue
             if c["status"] in (RUNNING,"В очереди"):
                 if c["status"]=="В очереди":restore_draft(c)
                 c.update(stage="review",status="Прервано при закрытии")
@@ -189,6 +191,7 @@ class Desk(Gtk.ApplicationWindow):
         self.view=WebKit2.WebView.new_with_user_content_manager(self.bridge)
         self.view.get_settings().set_enable_write_console_messages_to_stdout(True)
         self.view.connect("decide-policy",self.policy)
+        self.view.connect("context-menu",lambda *_:True)  # desk.js supplies Russian actions
         self.sites=chats.Sites(self,HOME)
         self.add(self.sites.root)
         src=(HERE/"desk.html").read_text()
@@ -296,18 +299,61 @@ class Desk(Gtk.ApplicationWindow):
         put(k,self.cards[k])
         self.send("card",key=k,card=self.cards[k],busy=self.locked(),select=select)
 
-    def changed(self,keys):
+    def changed(self,keys,detached=()):
         put("settings",self.settings)
         for k in keys:put(k,self.cards[k])
-        self.send("changed",projects=self.settings["projects"],cards={k:self.cards[k] for k in keys})
+        self.send("changed",projects=self.settings["projects"],cards={k:self.cards[k] for k in keys},detached=detached)
+
+    def protected(self):
+        keys=set(self.locked())|self.reading_files|set(self.page_requests)|self.oc.inflight
+        if self.sites.pending:keys.add(self.sites.pending[0])
+        if self.dictation.proc:keys.add(self.dictation.key)
+        return keys
+
+    def detach(self,markers):
+        markers=set(markers)-self.removed
+        if not markers:return []
+        projects=dict(self.settings["projects"])
+        cards=dict(self.cards)
+        detached=sources.remove(markers,projects,cards)
+        if self.protected().intersection(detached):
+            raise ValueError("Сначала завершите работу с активной задачей.")
+        settings=dict(self.settings,projects=projects,removed=sorted(self.removed|markers))
+        if settings.get("project") not in projects:settings["project"]=next(iter(projects),"")
+        if settings.get("selected") in detached:settings["selected"]=""
+        put("settings",settings)
+        self.settings,self.cards=settings,cards
+        self.removed.update(markers)
+        if self.oc.preview and self.oc.preview[0] in detached:self.oc.preview=None
+        return detached
+
+    def remove_entry(self,m):
+        project=m["action"]=="removeProject"
+        def target():
+            if project:
+                p=m["pid"]
+                keys={k for k,c in self.cards.items() if c["project"]==p}
+                return "p"+sources.pid(p),self.settings["projects"][p],keys
+            k=m["key"]
+            return "c"+k[5:],self.cards[k].get("title") or "Без названия",{k}
+        marker,name,keys=target()
+        if keys.intersection(self.protected()):raise ValueError("Сначала завершите работу с активной задачей.")
+        subject=(f"проект «{name}» вместе с задачами (включая архив, всего {len(keys)})"
+                 if project else f"задачу «{name}» вместе с перепиской")
+        scope=" на Ubuntu и Mac" if self.cfg.get("ssh") else ""
+        if not self.confirm(f"Убрать {subject} из Центра задач{scope}?\n\nПапки, файлы, репозитории и исходные чаты сохранятся."):return
+        if target()!=(marker,name,keys):raise ValueError("Состав доски изменился. Проверьте выбор ещё раз.")
+        detached=self.detach({marker})
+        self.send("changed",projects=self.settings["projects"],cards={},detached=detached)
+        self.sync()
 
     def sync(self):
         if not self.cfg.get("ssh") or self.syncing:return True
-        if self.locked() or self.sites.pending:
+        if self.protected():
             self.send("sync",state="Mac · после заданий")
             return True
         self.syncing=True
-        now=sources.snapshot(self.settings["projects"],self.cards)
+        now=sources.snapshot(self.settings["projects"],self.cards,self.removed)
         def worker():
             try:result=sources.exchange(self.cfg,self.base,now)
             except Exception:result=None
@@ -320,21 +366,26 @@ class Desk(Gtk.ApplicationWindow):
         if response is None:
             self.send("sync",state="Mac · нет связи")
             return
+        if self.protected():
+            self.send("sync",state="Mac · после заданий")
+            return
+        rows=response["rows"]
+        markers={k for k,r in rows.items() if r.get("removed")=="1"}
+        new=markers-self.removed
+        detached=self.detach(new)
         projects=self.settings["projects"]
         # Rebase edits made during the request without replacing any live job or draft.
-        current=sources.snapshot(projects,self.cards)
-        rows=response["rows"]
+        current=sources.snapshot(projects,self.cards,self.removed)
         applied={}
         for k,r in rows.items():
-            if k.startswith("c") and ("card-"+k[1:] in self.locked() or self.sites.pending):continue
             merged=dict(r)
             for f,v in current.get(k,{}).items():
                 if v!=sent.get(k,{}).get(f):merged[f]=v
             applied[k]=merged
         names=dict(projects)
-        keys=sources.apply(applied,projects,self.cards,date())
+        keys=sources.apply(applied,projects,self.cards,date(),self.removed)
         self.base=rows
-        if keys or projects!=names:self.changed(keys)
+        if keys or projects!=names or new:self.changed(keys,detached)
         put("sync",rows)
         if response["conflicts"]:
             self.send("notice",text="Одновременные правки. Сохранена первая версия поля. Другой вариант записан на Mac в журнал обмена.")
@@ -344,8 +395,9 @@ class Desk(Gtk.ApplicationWindow):
         if self.importing or not self.cfg.get("repos"):return True
         self.importing=True
         self.send("sources",state="Обновляем GitHub…")
+        repos=[repo for repo in self.cfg["repos"] if "p"+sources.ident("https://github.com/"+repo) not in self.removed]
         def worker():
-            try:result=sources.github(self.cfg)
+            try:result=sources.github(dict(self.cfg,repos=repos))
             except Exception:result=None
             GLib.idle_add(self.imported,result)
         threading.Thread(target=worker,daemon=True).start()
@@ -356,7 +408,7 @@ class Desk(Gtk.ApplicationWindow):
         if items is None:
             self.send("sources",state="GitHub · нет связи")
             return
-        keys=sources.attach(items,self.settings["projects"],self.cards,date())
+        keys=sources.attach(items,self.settings["projects"],self.cards,date(),self.removed)
         if keys:self.changed(keys)
         self.send("sources",state="GitHub · "+date()[11:16])
         self.sync()
@@ -375,11 +427,18 @@ class Desk(Gtk.ApplicationWindow):
             self.import_sources()
             return
         if action=="sync":self.sync();self.import_sources();return
+        if action in ("removeProject","delete"):return self.remove_entry(m)
+        if action=="clipboard":
+            if m["command"] in ("Cut","Copy","Paste","SelectAll","Undo","Redo"):
+                self.view.execute_editing_command(m["command"])
+            return
         if action=="chat":
             link=m["link"].strip()
             if not sources.valid(link) or not link.startswith(("https://chatgpt.com/c/","codex://threads/")):
                 raise ValueError("Укажите прямую ссылку на чат ChatGPT или Codex.")
-            keys=sources.attach([dict(title=m["title"].strip() or "Чат",url=link)],self.settings["projects"],self.cards,date())
+            keys=sources.attach([dict(title=m["title"].strip() or "Чат",url=link)],self.settings["projects"],self.cards,date(),self.removed)
+            if "card-"+sources.ident(link) not in self.cards:
+                raise ValueError("Этот чат или его проект уже убрали из Центра задач.")
             self.changed(keys)
             self.update("card-"+sources.ident(link),True)
             self.sync()
@@ -536,7 +595,7 @@ class Desk(Gtk.ApplicationWindow):
                     GLib.idle_add(lambda:self.send("notice",text="Описание отсутствует, слишком велико или недоступно. Откройте оригинал."))
             threading.Thread(target=body,daemon=True).start()
             return
-        if action in ("attach","start","delete") and k in self.reading_files:
+        if action in ("attach","start") and k in self.reading_files:
             raise ValueError("Дождитесь добавления файлов.")
         if action=="attach":
             d=Gtk.FileChooserDialog(title="Добавить файлы в карточку",transient_for=self,action=Gtk.FileChooserAction.OPEN)
@@ -578,14 +637,6 @@ class Desk(Gtk.ApplicationWindow):
                 f.update(text=m["text"],pending=True)
             put(k,c)
             self.send("materials",key=k,files=files)
-            return
-        if action=="delete" and (self.cfg.get("ssh") or c.get("link")):
-            raise ValueError("Для общей карточки используйте архив. Источник останется без изменений.")
-        if action=="delete":
-            if self.confirm("Удалить карточку и все её ответы из этой доски Ubuntu?"):
-                (DATA/(k+".json")).unlink()
-                del self.cards[k]
-                self.send("deleted",key=k)
             return
         if action=="edit":
             for field in ("title","draft","mode","ocProject","ocWrite","ocModel","ocAfter","model","effort","claudeEffort","codexModel","codexSpeed","roles","star","archive","stage","area","project"):

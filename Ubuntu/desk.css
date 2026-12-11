@@ -178,3 +178,9 @@ main{container-type:inline-size}
 .draftControls .draftActions #runButton{margin-left:auto;min-height:30px;padding:4px 10px}
 .draftControls .draftNote{line-height:1.3}
 .draftControls .draftActions>.line{margin-left:auto;max-width:100%;justify-content:flex-end}
+
+.contextMenu{position:fixed;z-index:1000;display:flex;flex-direction:column;min-width:215px;max-width:min(330px,calc(100vw - 12px));max-height:calc(100vh - 12px);overflow:auto;padding:5px;border:1px solid var(--line);border-radius:11px;background:var(--panel);box-shadow:0 10px 32px #0005}
+.contextMenu button{border:0;background:transparent;text-align:left;padding:8px 12px;border-radius:6px;white-space:normal;overflow-wrap:anywhere;flex-shrink:0}
+.contextMenu button:hover,.contextMenu button:focus-visible{background:var(--raised);outline:none}
+.contextMenu .danger{margin-top:5px;border-top:1px solid var(--line);color:#ff8585}
+.light .contextMenu .danger{color:#af263a}

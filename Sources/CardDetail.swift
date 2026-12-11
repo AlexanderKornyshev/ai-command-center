@@ -201,6 +201,9 @@ struct CardDetail: View {
                     Divider()
                     Button(L("В архив")) { store.archiveCard(card.id) }
                         .disabled(agents.scheduled(card.id) || voice.busy || !store.canArchive(card))
+                    Button("Удалить задачу…",role:.destructive) {
+                        store.confirmRemoval(card.id) { agents.scheduled($0) || voice.busy }
+                    }
                 } label:{
                     let stage = agents.stage(for:card)
                     Label(stage.title,systemImage:stage.icon).foregroundStyle(stage.tint)
