@@ -5,6 +5,10 @@
 - Continue one card conversation across local chat, websites, and OpenCode.
 - Manage projects and cards from the Russian context menu.
 
+## Android 0.8.0 (build 26) · 2026-12-11
+
+- Pair the Android Ubuntu edition directly with the desktop over private Wi-Fi or Tailscale, view active work and role reports, and confirm OpenCode jobs through the existing Job Manager.
+
 ## 0.7.29 (build 52) · 2026-12-02
 
 - Add the Ubuntu Job Manager route, OpenCode approvals and session history to the Mac and Ubuntu boards.

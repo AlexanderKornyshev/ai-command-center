@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:label="AI - Command Center"
+    <application android:label="${appLabel}"
         android:icon="@drawable/app_icon"
         android:allowBackup="false"
         android:usesCleartextTraffic="false"

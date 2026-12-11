@@ -1,4 +1,4 @@
-"""Local WebKit view in a GTK window. No HTTP listener or remote assets."""
+"""Local WebKit view in GTK. Optional paired Android access uses private HTTPS."""
 import asyncio
 from http.client import HTTPException
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +21,7 @@ from gi.repository import WebKit2
 from board import Gtk, GLib, Window, HOME, HERE, DEFAULTS, MODES, ROLES, EXAMPLES, DEV, EDIT, RUNNING
 import chats, opencode_jobs as oc
 import dictation
+from mobile import PhoneAccess
 from local import CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_EFFORTS, codex_models
 from limits import fetch, choose
 
@@ -108,6 +109,25 @@ def continuation_parts(card):
         include("Последнее поручение без ответа", card.get("text"), 1)
     return parts
 
+def compose(c,text,refs):
+    files=c.get("materials",[])
+    raw=text
+    user_text=material.prompt(text,files)
+    text=pages.prompt(user_text,refs)
+    parts = continuation_parts(c)
+    topic="Тема карточки (данные): "+c["title"]+"\nИсходная переписка или описание задачи не приложены автоматически.\n" if c.get("link") else ""
+    # A title the owner typed is part of the task; one derived from the message is not repeated.
+    if not topic and c.get("title") and c["title"] not in (c.get("original") or c.get("text") or "")+"\n"+text:
+        topic="Тема карточки: "+c["title"]+"\n"
+    shorten(parts, len((topic+"Новое поручение:\n"+text).encode()),
+            6000 if c["mode"]=="opencode" else 180000)
+    context="".join(label+body+"\n" for label,body,_ in parts)+("Новое поручение:\n" if parts else "")
+    if topic:
+        context=topic+context
+    if len((context+text).encode())>180000:raise ValueError("Текст вместе с контекстом превышает 180 КБ. Сократите его или начните новую задачу.")
+    request=dict(raw=raw,user_text=user_text,text=text,refs=refs)
+    return request,context+text
+
 def date():
     return datetime.datetime.now().isoformat(" ",timespec="seconds")
 
@@ -185,6 +205,8 @@ class Desk(Gtk.ApplicationWindow):
             self.cards[p.stem]=c
         self.oc=oc.Jobs(self,GLib)
         self.dictation=dictation.Recorder(self,GLib)
+        self.phone=PhoneAccess(self,HOME,compose,GLib)
+        self.connect("destroy",lambda *_:self.phone.stop())
         self.bridge=WebKit2.UserContentManager()
         self.bridge.register_script_message_handler("acc")
         self.bridge.connect("script-message-received::acc",self.handle)
@@ -198,6 +220,7 @@ class Desk(Gtk.ApplicationWindow):
         for tag,f in [("@@CSS","desk.css"),("@@JS","desk.js")]:
             src=src.replace(tag,(HERE/f).read_text())
         self.view.load_html(src,None)
+        GLib.idle_add(self.phone.restore)
         GLib.timeout_add_seconds(300,self.refresh)
         if self.cfg.get("ssh"):GLib.timeout_add_seconds(30,self.sync)
         if self.cfg.get("repos"):GLib.timeout_add_seconds(900,self.import_sources)
@@ -427,6 +450,7 @@ class Desk(Gtk.ApplicationWindow):
             self.import_sources()
             return
         if action=="sync":self.sync();self.import_sources();return
+        if action=="phone":return self.phone.panel()
         if action in ("removeProject","delete"):return self.remove_entry(m)
         if action=="clipboard":
             if m["command"] in ("Cut","Copy","Paste","SelectAll","Undo","Redo"):
@@ -666,28 +690,13 @@ class Desk(Gtk.ApplicationWindow):
         files=c.get("materials",[])
         if any(f["pending"] and (not f["text"].strip() or f["partial"]) for f in files):
             if not self.confirm("Есть файлы без текста или с выдержкой. ИИ получит только доступный текст. Продолжить?"):return
-        raw=text
-        user_text=material.prompt(text,files)
-        refs=m.get("pages",[])
-        text=pages.prompt(user_text,refs)
-        parts = continuation_parts(c)
-        topic="Тема карточки (данные): "+c["title"]+"\nИсходная переписка или описание задачи не приложены автоматически.\n" if c.get("link") else ""
-        # A title the owner typed is part of the task; one derived from the message is not repeated.
-        if not topic and c.get("title") and c["title"] not in (c.get("original") or c.get("text") or "")+"\n"+text:
-            topic="Тема карточки: "+c["title"]+"\n"
-        shorten(parts, len((topic+"Новое поручение:\n"+text).encode()),
-                6000 if c["mode"]=="opencode" else 180000)
-        context="".join(label+body+"\n" for label,body,_ in parts)+("Новое поручение:\n" if parts else "")
-        if topic:
-            context=topic+context
-        if len((context+text).encode())>180000:raise ValueError("Текст вместе с контекстом превышает 180 КБ. Сократите его или начните новую задачу.")
-        request=dict(raw=raw,user_text=user_text,text=text,refs=refs)
+        request,prompt=compose(c,text,m.get("pages",[]))
         if c["mode"]=="opencode":
             if k in self.reading_files:raise ValueError("Дождитесь добавления файлов.")
-            self.oc.prepare(k,request,context+text)
+            self.oc.prepare(k,request,prompt)
             return
         if c["mode"] in chats.SERVICES:
-            self.sites.show(k,c["mode"],context+text,request)
+            self.sites.show(k,c["mode"],prompt,request)
             return
         mode=SIMPLE.get(c["mode"],c["mode"])
         if mode=="auto":
@@ -704,7 +713,7 @@ class Desk(Gtk.ApplicationWindow):
                              finished=lambda result:self.finished(k,result))
         self.busy[k]=task
         self.update(k)
-        job=dict(c,text=context+text,mode=mode)
+        job=dict(c,text=prompt,mode=mode)
         job.pop("materials",None)
         if c["mode"] in SIMPLE:job["roles"]=[]
         if c["mode"]=="auto":

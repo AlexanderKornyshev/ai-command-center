@@ -20,6 +20,19 @@ android {
         versionName '0.7.2'
     }
 
+    buildFeatures { buildConfig true }
+    flavorDimensions += "host"
+    productFlavors {
+        classic { dimension "host"; manifestPlaceholders = [appLabel:"AI - Command Center"] }
+        ubuntu {
+            dimension "host"
+            applicationId "app.aicommandcenter.ubuntu"
+            versionCode 26
+            versionName "0.8.0"
+            manifestPlaceholders = [appLabel:"Центр задач ИИ"]
+        }
+    }
+
     sourceSets.main.assets.srcDir(layout.buildDirectory.dir('phone-assets'))
 }
 
@@ -41,6 +54,6 @@ dependencies {
 
 android.applicationVariants.configureEach { variant ->
     variant.outputs.configureEach {
-        outputFileName = "Buro-${variant.versionName}-${variant.buildType.name}.apk"
+        outputFileName = "Buro-${variant.flavorName}-${variant.versionName}-${variant.buildType.name}.apk"
     }
 }

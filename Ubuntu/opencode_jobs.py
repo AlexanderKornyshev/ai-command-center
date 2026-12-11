@@ -292,11 +292,20 @@ class Jobs:
         if not self.preview or k in self.d.busy or k in self.d.reading_files or c.get("oc"):return
         pk,expected,request,b,dest,qa,supported=self.preview
         self.preview=None
-        if pk!=k or stamp(c)!=expected or token!=b["idempotency_key"]:
+        self.begin(k,(pk,expected,request,b,dest,qa,supported),token,publish,jev)
+
+    def begin(self,k,prepared,token,publish,jev,mobile=False):
+        pk,expected,request,b,dest,qa,supported=prepared
+        c=self.d.cards[k]
+        if pk!=k or stamp(c)!=expected or token!=b["idempotency_key"] or k in self.d.busy or c.get("oc"):
             raise ValueError("Карточка изменилась. Проверьте задание ещё раз.")
         if writing(b) and (not dest or publish!=dest["repo"]):
             raise ValueError("Разрешите публикацию отдельной ветки для этого задания.")
         requested=jev_opt_in(supported and self.specialists,jev)
+        if mobile:
+            c.update(mode="opencode",ocProject=b["parameters"]["codex_project"],ocModel=b["parameters"]["codex_model"],
+                     ocWrite=writing(b),ocAfter="",draft=request["raw"])
+        self.due.pop(k,None)
         c["oc"]=dict(jev_requested=requested,body=b,dest=dest,qa=qa,request=request,state="preparing",since=time.time())
         c.update(status="OpenCode · проверка Ubuntu",stage="ready")
         self.d.update(k)

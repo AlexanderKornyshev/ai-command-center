@@ -45,6 +45,8 @@ cd ..
 
 ## Android
 
+Для прямого подключения к Ubuntu без Mac используйте [инструкцию для Android и Ubuntu](Android/Ubuntu.ru.md). Вариант `classic` сохраняет подключение к Mac.
+
 Для Android установите JDK 17, Gradle 8.11.1, Android SDK 35 и Build Tools 35.0.0. Задайте ANDROID_HOME, выполните команду ниже и подпишите APK своим ключом через apksigner.
 
 ```sh

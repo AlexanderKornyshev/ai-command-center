@@ -1170,6 +1170,7 @@ function receive(x){
  }
  else if(x.event==='close'){flush();post('closed')}
 }
+$('phone').onclick=()=>{flush();post('phone')};
 $('create').onclick=()=>create();
 $('project').onclick=()=>pid?renameProject(pid):newProject();
 $('starred').onclick=()=>{star=!star;narrow(filter,group)};
