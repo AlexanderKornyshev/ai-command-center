@@ -191,7 +191,8 @@ class RemoteCards(unittest.TestCase):
         from pathlib import Path
         import json,tempfile,sources
         q=dict(action='development',op='history',project='sample',card='a'*32)
-        with tempfile.TemporaryDirectory() as home,patch.object(Path,'home',return_value=Path(home)):
+        with tempfile.TemporaryDirectory() as home,patch.object(Path,'home',return_value=Path(home)),patch.dict('os.environ',clear=False) as env:
+            env.pop('XDG_DATA_HOME',None)
             path=Path(home)/'.local/share/acc-ru/desk'
             path.mkdir(parents=True)
             file=path/('card-'+q['card']+'.json')
@@ -206,6 +207,21 @@ class RemoteCards(unittest.TestCase):
                 cfg.write_text(json.dumps(dict(removed=[marker])))
                 self.assertEqual(oc.card_request(q)['revisions'],[])
             with self.assertRaises(ValueError):oc.card_request(dict(q,card='../settings'))
+
+    def test_mac_history_follows_xdg_data_home_and_reports_broken_files(self):
+        from pathlib import Path
+        import json,os,tempfile
+        q=dict(action='development',op='history',project='sample',card='b'*32)
+        with tempfile.TemporaryDirectory() as data,patch.dict(os.environ,XDG_DATA_HOME=data):
+            path=Path(data)/'acc-ru/desk'
+            path.mkdir(parents=True)
+            file=path/('card-'+q['card']+'.json')
+            file.write_text(json.dumps(dict(project='demo',events=[dict(ocProof=PROOF)])))
+            with self.assertRaises(ValueError):oc.card_request(q)  # no settings.json
+            (path/'settings.json').write_text('{}')
+            self.assertEqual([r['job'] for r in oc.card_request(q)['revisions']],[JOB])
+            file.write_text(json.dumps(dict(events=[])))
+            with self.assertRaises(ValueError):oc.card_request(q)  # no project
 
     def test_remote_binding_is_checked_before_submission(self):
         with self.assertRaises(ValueError):dev.remote_binding('sample',True,'',dict(BASE,sha=TREE),BASE)
