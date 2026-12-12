@@ -45,6 +45,13 @@ Update Computer Together first, then the Ubuntu desktop and the remote clients. 
 
 Leave «Максимум вызовов Anthropic» blank to keep the usual controller policy. Enter a positive integer no greater than the advertised ceiling to limit only this job. The ceiling counts all Anthropic authorizations, including title and compaction requests. Previous estimates count primary calls only. A low ceiling can stop a review before it finishes. This is a request count, not a spending limit in currency. Review any partial results before authorizing a separate continuation. If the controller no longer supports an approved custom limit, the client refuses submission or confirmation.
 
+### Check previews without submitting a job
+
+1. Select the same project in each client. Open a read-only preview and leave the call field empty. On an older controller, expect no extra field and a 6,000 byte limit. Check the advertised size before adding a long excerpt.
+2. With the new controller, try a short note and a 4,000-letter Cyrillic note separately. Four thousand copies of the Cyrillic letter «я» use 8,000 UTF-8 bytes before history. Check the end of the note in the preview. If necessary remove unrelated attachments from the test card.
+3. On a controller advertising 12, try 0, 13 and a fractional number. None is a valid cap. Clear the field to retain the server default. Do not select 12 to mean “default”, because an explicit cap counts auxiliary requests as well.
+4. Switch to a write preview. Verify both the publication destination and the separate spending consent. Close the preview without submitting. No new job or branch should appear.
+
 ## Approval and results
 
 Check the whole prompt, project, model pair and publication destination. A write may publish a branch even with a negative review. Publication never implies acceptance or merge. The separate Jev option allows Chief to send the displayed task to TypeSafe once for advice. Charges may apply.
