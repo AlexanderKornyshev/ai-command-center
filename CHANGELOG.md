@@ -4,6 +4,7 @@
 
 - Continue one card conversation across local chat, websites, and OpenCode.
 - Manage projects and cards from the Russian context menu.
+- Discover models from the installed CLIs and select independent engineering and review models on Ubuntu, macOS, and Android 0.8.2 (build 28).
 
 ## Android 0.8.1 (build 27) · 2026-12-11
 

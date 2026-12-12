@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -27,17 +28,92 @@ CLAUDE_EFFORTS = ("low","medium","high","xhigh","max")
 CODEX_EFFORTS = ("low","medium","high","xhigh","max")  # "ultra" delegates to sub-agents; the board disables them.
 
 
+# Only model metadata leaves the CLI initialization response. A catalog
+# refresh never sends a user message or starts a task.
+_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+_cli_codex = {}
+_cli_claude = {}
+_last_cli_refresh = None
+
+
+def _codex_catalog(data):
+    items = sorted((m for m in data["models"] if isinstance(m, dict) and m.get("visibility") == "list"),
+                   key=lambda m: m.get("priority", 99))
+    return {m["slug"]: dict(name=m["display_name"],
+                            efforts=[l["effort"] for l in m.get("supported_reasoning_levels") or []
+                                     if l.get("effort") in CODEX_EFFORTS],
+                            fast=any(t.get("id") in ("priority","fast") for t in m.get("service_tiers") or []))
+            for m in items if _MODEL_ID.fullmatch(m.get("slug", "")) and isinstance(m.get("display_name"), str)}
+
+
 def codex_models():
-    """Models listed by the local Codex CLI cache, in its own order."""
+    if _cli_codex:
+        return _cli_codex
     try:
-        data = json.loads((Path.home()/".codex/models_cache.json").read_text())
-        items = sorted((m for m in data["models"] if m.get("visibility") == "list"), key=lambda m: m.get("priority", 99))
-        return {m["slug"]: dict(name=m["display_name"],
-                                efforts=[l["effort"] for l in m.get("supported_reasoning_levels") or [] if l["effort"] in CODEX_EFFORTS],
-                                fast=any(t.get("id") in ("priority","fast") for t in m.get("service_tiers") or []))
-                for m in items}
-    except (OSError, ValueError, KeyError, TypeError):
+        home = Path(os.environ.get("CODEX_HOME") or Path.home()/".codex")
+        return _codex_catalog(json.loads((home/"models_cache.json").read_text()))
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
         return {}
+
+
+def _claude_catalog(output):
+    for line in output.splitlines():
+        event = json.loads(line)
+        if event.get("type") != "control_response":
+            continue
+        reply = event.get("response", {})
+        if reply.get("subtype") != "success" or reply.get("request_id") != "acc-models":
+            continue
+        models = {}
+        for item in reply["response"]["models"]:
+            alias = item.get("value", "")
+            if alias == "default":
+                continue
+            model = item.get("resolvedModel") or alias
+            if not _MODEL_ID.fullmatch(model) or not _MODEL_ID.fullmatch(alias):
+                continue
+            models[model] = dict(name=item["displayName"], alias=alias,
+                                 efforts=[v for v in item.get("supportedEffortLevels") or [] if v in CLAUDE_EFFORTS])
+        return models
+    return {}
+
+
+def claude_models():
+    return _cli_claude or {m:dict(name="Claude "+m.capitalize(), alias=m, efforts=list(CLAUDE_EFFORTS))
+                           for m in CLAUDE_MODELS}
+
+
+def claude_choice(model):
+    models = claude_models()
+    return models.get(model) or next((m for m in models.values() if m["alias"] == model), None)
+
+
+def refresh_cli_models():
+    global _cli_claude, _cli_codex, _last_cli_refresh
+    now = time.monotonic()
+    if _last_cli_refresh is not None and now - _last_cli_refresh < 300:
+        return
+    _last_cli_refresh = now
+    request = json.dumps(dict(type="control_request", request_id="acc-models", request=dict(subtype="initialize")))
+    queries = [
+        (["codex", "debug", "models"], None),
+        (["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+          "--no-session-persistence", "--tools", "", "--disable-slash-commands", "--strict-mcp-config",
+          "--settings", '{"disableAllHooks":true}', "--setting-sources", ""], request+"\n"),
+    ]
+    with tempfile.TemporaryDirectory() as folder:
+        for args, payload in queries:
+            try:
+                result = subprocess.run(args,cwd=folder,env=environment(),input=payload if payload else "",
+                                        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=15,check=True)
+                if payload is None:
+                    models = _codex_catalog(json.loads(result.stdout))
+                    if models: _cli_codex = models
+                else:
+                    models = _claude_catalog(result.stdout)
+                    if models: _cli_claude = models
+            except (OSError, ValueError, KeyError, AttributeError, TypeError, subprocess.SubprocessError):
+                continue
 
 
 def core(**payload):
@@ -89,7 +165,8 @@ def command(engine, roles, schema, folder, options):
             args += ["--output-schema",str(path)]
         return args+["-"]
     model = options.get("model") or "sonnet"
-    if model not in CLAUDE_MODELS:raise ValueError("Неизвестная модель Claude")
+    choice = claude_choice(model)
+    if not choice:raise ValueError("Выбранная модель Claude Code недоступна в каталоге CLI.")
     args = ["claude","-p","--model",model,"--verbose","--output-format","stream-json",
             "--strict-mcp-config","--setting-sources","","--no-session-persistence",
             "--permission-mode","dontAsk","--tools","Agent" if roles else ""]
@@ -101,7 +178,7 @@ def command(engine, roles, schema, folder, options):
                  "ровно один раз параллельно на переднем плане: "+", ".join(roles)+
                  ". Передай им условие и данные. Это обязательно и для коротких уточнений и продолжений задачи: "
                  "не отвечай сам, пока не получишь ответы всех ролей. Дождись всех ответов и дай итог по-русски."]
-    if options.get("claudeEffort") in CLAUDE_EFFORTS:
+    if options.get("claudeEffort") in choice["efforts"]:
         args += ["--effort",options["claudeEffort"]]
     if schema:
         args += ["--json-schema",schema]

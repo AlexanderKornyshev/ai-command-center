@@ -174,7 +174,7 @@ function ocReceipt(parent,p,roles=false){
 
 function readingStamp(k){
  const c=S.cards[k];
- return c&&JSON.stringify([c.draft,c.mode,c.ocProject,c.ocWrite,c.ocModel,c.ocAfter,c.codexModel,c.model,c.roles,c.effort,c.materials,c.archive,c.title,c.area,c.project,c.started])
+ return c&&JSON.stringify([c.draft,c.mode,c.ocProject,c.ocWrite,c.ocModel,c.ocReviewer,c.ocAfter,c.codexModel,c.model,c.roles,c.effort,c.materials,c.archive,c.title,c.area,c.project,c.started])
 }
 function submitMessage(k){
  flush();
@@ -753,7 +753,8 @@ function scenario(mode){
 function ocModels(c,foot){
  const write=c.ocWrite===true, routes=S.ocModels||{};
  const fallback=write?'gpt-6.1-terra':'gpt-6-luna', chosen=c.ocModel||fallback;
- const ids=Object.keys(routes).filter(id=>!write||id!=='gpt-6-luna');
+ const catalog=S.ocCatalog||{engineers:[],reviewers:[]};
+ const ids=[...new Set([...Object.keys(routes),...catalog.engineers])].filter(id=>!write||id!=='gpt-6-luna');
  const priority=Object.keys(S.codexModels||{});
  ids.sort((a,b)=>(priority.includes(a)?priority.indexOf(a):999)-(priority.includes(b)?priority.indexOf(b):999));
  const picker=select(Object.fromEntries(ids.map(id=>[id,S.codexModels?.[id]?.name||id])),chosen,
@@ -763,13 +764,21 @@ function ocModels(c,foot){
   const missing=new Option(S.ocModels?chosen+' · недоступна':'Загрузка моделей…','');
   missing.disabled=true;picker.prepend(missing);picker.value=''
  }
- const label=node('label','fieldCaption','Модель');label.htmlFor=picker.id;
+ const label=node('label','fieldCaption','Исполнитель');label.htmlFor=picker.id;
  const controls=node('div','modelControls'),line=row(label,picker);
- if(picker.value){
-  const qa=routes[chosen].replace(/^claude-(sonnet|opus)-(\d+)-(\d+)$/,(_,name,major,minor)=>
-   'Claude '+name[0].toUpperCase()+name.slice(1)+' '+major+'.'+minor);
-  line.append(node('small','','Ревью · '+qa))
- }else if(S.ocModels)line.append(btn('Обновить',()=>post('models'),'bare accent'));
+ const canChoose=catalog.engineers.includes(chosen)&&catalog.reviewers.length>0;
+ const prior=c.ocReviewer||'';
+ const name=id=>S.claudeModels?.[id]?.name||id;
+ if(canChoose||prior){
+  const options=Object.fromEntries([['',routes[chosen]?'Авто · '+name(routes[chosen]):'Выберите Claude'],
+   ...(canChoose?catalog.reviewers.map(id=>[id,name(id)]):[])]);
+  if(prior&&!Object.hasOwn(options,prior))options[prior]=prior+' · недоступна';
+  const review=select(options,prior,id=>{edit({ocReviewer:id});details()},'Claude для независимого ревью');
+  review.id='ocReviewer';const heading=node('label','fieldCaption','Ревью');heading.htmlFor=review.id;
+  line.append(heading,review);
+ }else if(routes[chosen])line.append(node('small','','Ревью · '+name(routes[chosen])));
+ else if(S.ocModels)line.append(btn('Обновить',()=>post('models'),'bare accent'));
+ picker.dataset.ready=String(Boolean(picker.value&&(prior?canChoose&&catalog.reviewers.includes(prior):routes[chosen])));
  if(S.ocSpecialists)line.append(btn('Ключ Jev…',()=>post('ocKeys'),'bare accent','Сохранить ключ TypeSafe · Jev'));
  controls.append(line);foot.append(controls);
  if(write&&(S.ocChains||c.ocAfter)){
@@ -841,8 +850,15 @@ function modeControls(c,foot){
  const effortTitle=l=>EFFORTS[l]||l;
  if(current!=='simpleCodex'){
   engineRow('Claude Code');
-  field('','replyModel',{'':'Claude Sonnet',sonnet:'Claude Sonnet',opus:'Claude Opus',fable:'Claude Fable',haiku:'Claude Haiku'},c.model||'',model=>edit({model}),'Модель Claude Code');
-  field('Усиление','claudeEffort',Object.fromEntries([['','Авто'],...['low','medium','high','xhigh','max'].map(l=>[l,effortTitle(l)])]),c.claudeEffort||'',claudeEffort=>edit({claudeEffort}),'Усиление Claude Code');
+  const list=S.claudeModels||{},chosen=c.model||'';
+  const info=id=>list[id]||Object.values(list).find(m=>m.alias===(id||'sonnet'));
+  const opts=Object.entries(list).map(([id,m])=>[id,m.name]);
+  if(chosen&&!list[chosen])opts.push([chosen,info(chosen)?.name||chosen+' · недоступна']);
+  field('','replyModel',Object.fromEntries([['','Sonnet · автоматически'],...opts]),chosen,id=>{
+   const efforts=info(id)?.efforts||[];edit({model:id,claudeEffort:efforts.includes(c.claudeEffort)?c.claudeEffort:''});details()
+  },'Модель Claude Code');
+  const efforts=info(chosen)?.efforts||[];
+  field('Усиление','claudeEffort',Object.fromEntries([['','Авто'],...efforts.map(l=>[l,effortTitle(l)])]),efforts.includes(c.claudeEffort)?c.claudeEffort:'',claudeEffort=>edit({claudeEffort}),'Усиление Claude Code');
  }
  if(current!=='simpleClaude'){
   engineRow('Codex');
@@ -1072,7 +1088,7 @@ function details(){
   const choices={'':'Выберите проект…'};for(const id of S.ocProjects)choices[id]=id;
   const current=c.ocProject??S.settings.projects[c.project];
   const picker=select(choices,S.ocProjects.includes(current)?current:'',id=>{edit({ocProject:id,ocAfter:''});details()},'Проект Dev MCP');
-  picker.id='ocProject';run.disabled=!picker.value||!$('ocModel')?.value;
+  picker.id='ocProject';run.disabled=!picker.value||$('ocModel')?.dataset.ready!=='true';
   const project=row(node('small','','Репозиторий Ubuntu'),picker);project.classList.add('projectLine');foot.append(project);
   if(c.ocWrite===true)project.append(node('small','accent','Правки и проверка в отдельной ветке GitHub. Без слияния.'));
   note.textContent='До 6 000 байт с контекстом. Возможна оплата API.';
@@ -1096,12 +1112,12 @@ function receive(x){
   S=x;pid=S.settings.projects[S.settings.project]?S.settings.project:Object.keys(S.settings.projects)[0]||'';theme();width(S.settings.width||44);
   const rows=shown();pick(rows.some(([k])=>k===S.settings.selected)?S.settings.selected:rows[0]?.[0]);renderLimits()
  }else if(x.event==='models'){
-  if(!S||JSON.stringify([S.codexModels,S.ocModels,S.ocSpecialists,S.ocChains])===JSON.stringify([x.codexModels,x.ocModels,x.ocSpecialists,x.ocChains]))return;
-  S.codexModels=x.codexModels;S.ocModels=x.ocModels;S.ocSpecialists=x.ocSpecialists;S.ocChains=x.ocChains;
+  if(!S||JSON.stringify([S.ocCatalog,S.claudeModels,S.codexModels,S.ocModels,S.ocSpecialists,S.ocChains])===JSON.stringify([x.ocCatalog,x.claudeModels,x.codexModels,x.ocModels,x.ocSpecialists,x.ocChains]))return;
+  S.ocCatalog=x.ocCatalog;S.claudeModels=x.claudeModels;S.codexModels=x.codexModels;S.ocModels=x.ocModels;S.ocSpecialists=x.ocSpecialists;S.ocChains=x.ocChains;
   const controls=$('modeChoices');
   if(controls&&card()){
    controls.replaceChildren();modeControls(card(),controls);
-   if($('ocProject'))$('runButton').disabled=!$('ocProject').value||!$('ocModel')?.value
+   if($('ocProject'))$('runButton').disabled=!$('ocProject').value||$('ocModel')?.dataset.ready!=='true'
   }
  }else if(x.event==='limits'){quota=x.limits;asof=x.asof;$('refresh').disabled=false;renderLimits()}
  else if(x.event==='loading'){$('refresh').disabled=true;$('time').textContent='Обновляем…'}

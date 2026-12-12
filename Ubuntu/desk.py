@@ -22,7 +22,7 @@ from board import Gtk, GLib, Window, HOME, HERE, DEFAULTS, MODES, ROLES, EXAMPLE
 import chats, opencode_jobs as oc
 import dictation
 from mobile import PhoneAccess
-from local import CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_EFFORTS, codex_models
+from local import CLAUDE_EFFORTS, CODEX_EFFORTS, codex_models, claude_models, claude_choice, refresh_cli_models
 from limits import fetch, choose
 
 MODES = dict({k:v.replace("Claude","Claude Code") for k,v in MODES.items()},auto="По лимитам · один исполнитель")
@@ -248,21 +248,25 @@ class Desk(Gtk.ApplicationWindow):
         if getattr(self,"loading_models",False):return
         self.loading_models=True
         def worker():
+            catalog=oc.model_catalog({})
             chains=False
             try:
                 summary=oc.api()
                 chains=summary.get("opencode_chains") is True
                 routes=oc.model_routes(summary)
+                catalog=oc.model_catalog(summary)
                 specialists=summary.get("opencode_specialists") is True
             except (OSError,ValueError,HTTPException):routes,specialists={},False
-            GLib.idle_add(self.got_models,codex_models(),routes,specialists,chains)
+            refresh_cli_models()
+            GLib.idle_add(self.got_models,codex_models(),routes,specialists,chains,catalog)
         threading.Thread(target=worker,daemon=True).start()
 
-    def got_models(self,models,routes,specialists=False,chains=False):
+    def got_models(self,models,routes,specialists=False,chains=False,catalog=None):
         self.loading_models=False
+        self.oc.catalog=catalog or oc.model_catalog({})
         self.oc.models=routes
         self.oc.specialists=specialists
-        self.send("models",codexModels=models,ocModels=routes,ocSpecialists=specialists,ocChains=chains)
+        self.send("models",codexModels=models,claudeModels=claude_models(),ocModels=routes,ocCatalog=self.oc.catalog,ocSpecialists=specialists,ocChains=chains)
 
     def service_key(self):
         if getattr(self,"saving_key",False):
@@ -444,7 +448,7 @@ class Desk(Gtk.ApplicationWindow):
                 images[k]="data:image/jpeg;base64,"+base64.b64encode((HERE.parent/"Resources/Portraits"/(name+".jpg")).read_bytes()).decode()
             self.send("init",settings=self.settings,cards=self.cards,images=images,defaults=DEFAULTS,
                       roles=ROLES,modes=MODES,ocProjects=oc.projects(),examples=EXAMPLES,busy=self.locked(),
-                      codexModels=codex_models(),replies=self.replies(),dictation=dictation.available())
+                      codexModels=codex_models(),claudeModels=claude_models(),replies=self.replies(),dictation=dictation.available())
             self.refresh()
             self.sync()
             self.import_sources()
@@ -663,19 +667,19 @@ class Desk(Gtk.ApplicationWindow):
             self.send("materials",key=k,files=files)
             return
         if action=="edit":
-            for field in ("title","draft","mode","ocProject","ocWrite","ocModel","ocAfter","model","effort","claudeEffort","codexModel","codexSpeed","roles","star","archive","stage","area","project"):
+            for field in ("title","draft","mode","ocProject","ocWrite","ocModel","ocReviewer","ocAfter","model","effort","claudeEffort","codexModel","codexSpeed","roles","star","archive","stage","area","project"):
                 if field not in m:continue
                 v=m[field]
                 if field=="ocWrite" and type(v) is not bool:continue
                 if field=="ocAfter" and (not isinstance(v,str) or len(v)>32):continue
-                if field=="ocModel" and not isinstance(v,str):continue
+                if field in ("ocModel","ocReviewer") and (not isinstance(v,str) or len(v)>128):continue
                 if field=="ocProject" and v and v not in oc.projects():continue
                 if field=="stage" and (v not in STAGES or v=="active"):continue
                 if field=="mode" and v not in MODES:continue
                 if field=="area" and v not in DEFAULTS:continue
                 if field=="project" and v not in self.settings["projects"]:continue
                 if field=="roles" and any(t not in ROLES for t in v):continue
-                if field=="model" and v not in ("",)+CLAUDE_MODELS:continue
+                if field=="model" and (not isinstance(v,str) or (v and not claude_choice(v))):continue
                 if field=="claudeEffort" and v not in ("",)+CLAUDE_EFFORTS:continue
                 if field=="effort" and v not in ("",)+CODEX_EFFORTS:continue
                 if field=="codexModel" and not isinstance(v,str):continue

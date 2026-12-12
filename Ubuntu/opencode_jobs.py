@@ -29,7 +29,21 @@ def model_routes(summary):
             if re.fullmatch(r"gpt-[a-z0-9.-]{1,60}",m) and isinstance(r,str)
             and re.fullmatch(r"claude-[a-z0-9.-]{1,60}",r)}}
 
-def reviewer(model,write,routes):
+def model_catalog(summary):
+    catalog=summary.get("opencode_catalog") or {}
+    def ids(field,pattern):
+        items=catalog.get(field) if isinstance(catalog,dict) else None
+        return [v for v in items if isinstance(v,str) and re.fullmatch(pattern,v)] if isinstance(items,list) else []
+    return dict(engineers=ids("engineers",r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"),
+                reviewers=ids("reviewers",r"claude-[A-Za-z0-9._-]{1,121}"))
+
+def reviewer(model,write,routes,selected="",catalog=None):
+    if not isinstance(selected,str):raise ValueError("Неверная модель ревью.")
+    if selected:
+        if (not catalog or model not in catalog["engineers"] or selected not in catalog["reviewers"]
+                or (write and model==READ_MODEL)):
+            raise ValueError("Выбранная пара моделей недоступна на контроллере.")
+        return selected
     if model not in routes or (write and model==READ_MODEL):
         raise ValueError("Выбранная модель недоступна для этого режима OpenCode. Обновите список моделей.")
     return routes[model]
@@ -96,21 +110,22 @@ def writing(b):
            if after else re.fullmatch(r"acc-(read|write)-[a-f0-9]{32}",key))
     if (not valid or
         p.get("codex_read_only") is not (not write) or
-        not re.fullmatch(r"gpt-[a-z0-9.-]{1,60}",p.get("codex_model") or "") or
+        not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}" if p.get("opencode_reviewer") else r"gpt-[a-z0-9.-]{1,60}",p.get("codex_model") or "") or
         (write and p["codex_model"]==READ_MODEL) or
         p.get("codex_base_commit") or b["capability"]!="codex-ops" or b["target_selection"]!="explicit_nodes"):
         raise ValueError("Режим задания не подтверждён.")
     return write
 
-def envelope(project,prompt,node,write=False,model="",routes=None,after=""):
+def envelope(project,prompt,node,write=False,model="",routes=None,after="",selected="",catalog=None):
     if project not in projects():raise ValueError("Выберите зарегистрированный проект Ubuntu.")
     size=len(prompt.encode())
     if not 0<size<=6000:raise ValueError(f"Задание с контекстом занимает {size} байт. Максимум 6 000. Сократите текст или создайте новую карточку.")
     model=model or (WRITE_MODEL if write else READ_MODEL)
-    reviewer(model,write,model_routes({}) if routes is None else routes)
+    reviewer(model,write,model_routes({}) if routes is None else routes,selected,catalog)
     body=dict(idempotency_key=("acc-write-" if write else "acc-read-")+uuid.uuid4().hex,capability="codex-ops",
                 parameters=dict(codex_project=project,codex_read_only=not write,codex_model=model,codex_task=prompt),
                 target_selection="explicit_nodes",targets=[node],priority=1)
+    if selected:body["parameters"]["opencode_reviewer"]=selected
     if after:
         if not write or not re.fullmatch("[a-f0-9]{32}",after):
             raise ValueError("Неверный номер предыдущего задания.")
@@ -128,6 +143,7 @@ def verify(j,b,known=None):
     p=j.get("parameters",{})
     # The Manager omits false boolean values in JSON.
     if (p.get("codex_read_only",False) is not (not writing(b)) or p.get("codex_base_commit") or
+        p.get("opencode_reviewer","") != b["parameters"].get("opencode_reviewer","") or
         any(p.get(f)!=v for f,v in b["parameters"].items() if f!="codex_read_only")):
         raise ValueError("Параметры задания не совпали.")
     if b.get("opencode_after") and j["state"]=="waiting_confirmation" and p.get("confirmed") is True:
@@ -228,7 +244,7 @@ def cause(j):
     return (CAUSES.get(key) or CAUSES.get(code) or (diag or code or "причина не указана"))[:160]
 
 def stamp(c):
-    return json.dumps([c.get(f) for f in ("mode","area","project","title","ocProject","ocWrite","ocModel","ocAfter","draft","materials","archive","started")],sort_keys=True)
+    return json.dumps([c.get(f) for f in ("mode","area","project","title","ocProject","ocWrite","ocModel","ocReviewer","ocAfter","draft","materials","archive","started")],sort_keys=True)
 
 def transfer(o,action):
     b=o["body"]
@@ -240,7 +256,7 @@ def transfer(o,action):
         if o.get("jev_requested") and summary.get("opencode_specialists") is not True:
             raise ValueError("Контроллер больше не поддерживает Jev. Запуск остановлен.")
         expected=o.get("qa") or model_routes({}).get(model)
-        if reviewer(model,writing(b),model_routes(summary))!=expected:
+        if reviewer(model,writing(b),model_routes(summary),b["parameters"].get("opencode_reviewer",""),model_catalog(summary))!=expected:
             raise ValueError("Изменилась модель проверяющего. Подтверждение остановлено.")
         return local_node(summary)
     if writing(b) and action in ("prepare","create","confirm") and destination(b["parameters"]["codex_project"])!=o.get("dest"):
@@ -273,6 +289,7 @@ class Jobs:
         self.preview=None
         self.specialists=False
         self.models=model_routes({})
+        self.catalog=model_catalog({})
         self.inflight=set()
         self.due={}
         glib.timeout_add_seconds(3,self.poll)
@@ -280,10 +297,10 @@ class Jobs:
     def prepare(self,k,request,prompt):
         c=self.d.cards[k]
         b=envelope(c.get("ocProject") or self.d.settings["projects"].get(c["project"]),prompt,"",
-                   c.get("ocWrite") is True,c.get("ocModel",""),self.models,c.get("ocAfter",""))
+                   c.get("ocWrite") is True,c.get("ocModel",""),self.models,c.get("ocAfter",""),c.get("ocReviewer",""),self.catalog)
         dest=destination(b["parameters"]["codex_project"]) if writing(b) else None
         self.due.pop(k,None)
-        qa=self.models[b["parameters"]["codex_model"]]
+        qa=b["parameters"].get("opencode_reviewer") or self.models[b["parameters"]["codex_model"]]
         self.preview=(k,stamp(c),request,b,dest,qa,self.specialists)
         self.d.send("ocPreview",key=k,token=b["idempotency_key"],p=b["parameters"],dest=dest,qa=qa,specialists=self.specialists,after=b.get("opencode_after",""))
 
@@ -304,7 +321,7 @@ class Jobs:
         requested=jev_opt_in(supported and self.specialists,jev)
         if mobile:
             c.update(mode="opencode",ocProject=b["parameters"]["codex_project"],ocModel=b["parameters"]["codex_model"],
-                     ocWrite=writing(b),ocAfter="",draft=request["raw"])
+                     ocReviewer=b["parameters"].get("opencode_reviewer",""),ocWrite=writing(b),ocAfter="",draft=request["raw"])
         self.due.pop(k,None)
         c["oc"]=dict(jev_requested=requested,body=b,dest=dest,qa=qa,request=request,state="preparing",since=time.time())
         c.update(status="OpenCode · проверка Ubuntu",stage="ready")
@@ -416,6 +433,7 @@ def card_request(q):
     summary=api()
     node=local_node(summary)
     routes=model_routes(summary)
+    catalog=model_catalog(summary)
     specialists=summary.get("opencode_specialists") is True
     chains=summary.get("opencode_chains") is True
     if action=="models":
@@ -428,7 +446,7 @@ def card_request(q):
                 j.get("parameters",{}).get("codex_project") in PROJECTS):
                 steps.append(dict(id=j["job_id"],project=j["parameters"]["codex_project"],
                                   created=j["created_at"][:16].replace("T"," ")+" UTC"))
-        return dict(projects=projects(),models=routes,specialists=specialists,chains=chains,steps=steps)
+        return dict(projects=projects(),models=routes,catalog=catalog,specialists=specialists,chains=chains,steps=steps)
     def public(dest):
         return dict(repo=dest["repo"],base=dest["base"]) if dest else None
     if action=="preview":
@@ -437,9 +455,9 @@ def card_request(q):
             raise ValueError("У этого шага уже есть продолжение.")
         if type(q["write"]) is not bool or (after and not chains):
             raise ValueError("Режим задания недоступен.")
-        b=envelope(q["project"],q["task"],node,q["write"],q["model"],routes,after)
+        b=envelope(q["project"],q["task"],node,q["write"],q["model"],routes,after,q.get("reviewer",""),catalog)
         dest=destination(q["project"]) if writing(b) else None
-        return dict(body=b,dest=public(dest),qa=routes[q["model"]],specialists=specialists,after=after)
+        return dict(body=b,dest=public(dest),qa=b["parameters"].get("opencode_reviewer") or routes[q["model"]],specialists=specialists,after=after)
     preview=q["preview"]
     b=preview["body"]
     p=b["parameters"]
@@ -453,9 +471,9 @@ def card_request(q):
     o=dict(body=b,qa=preview["qa"],id=jid,jev_requested=q.get("jev",False),dest=preview.get("dest"))
     if action in ("start","confirm"):
         # Rebuild the entire allowed request. Never forward arbitrary JSON to the controller.
-        expected=envelope(project,p["codex_task"],node,write,p["codex_model"],routes,after)
+        expected=envelope(project,p["codex_task"],node,write,p["codex_model"],routes,after,p.get("opencode_reviewer",""),catalog)
         expected["idempotency_key"]=b["idempotency_key"]
-        if b!=expected or (after and not chains) or o["qa"]!=routes[p["codex_model"]]:
+        if b!=expected or (after and not chains) or o["qa"]!=(p.get("opencode_reviewer") or routes[p["codex_model"]]):
             raise ValueError("Изменились параметры задания.")
         jev_opt_in(specialists and preview["specialists"],o["jev_requested"])
         if write:

@@ -37,6 +37,17 @@ class Phone(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_separate_models_from_phone_are_pinned_to_preview(self):
+        self.d.oc.catalog = dict(engineers=["gpt-future"],reviewers=["claude-future"])
+        detail = self.request("GET",self.path,{})
+        self.assertEqual(detail["catalog"],self.d.oc.catalog)
+        with patch.object(oc,"projects",return_value=["dev-mcp"]):
+            preview = self.request("POST",self.path+"/preview",dict(self.params, model="gpt-future",reviewer="claude-future"))
+            self.assertEqual(preview["qa"],"claude-future")
+            self.assertEqual(self.access.api.pending[1][3]["parameters"]["opencode_reviewer"],"claude-future")
+            with self.assertRaises(ValueError):
+                self.request("POST",self.path+"/preview",dict(self.params, model="gpt-future",reviewer="claude-other"))
+
     def test_preview_scoped_single_use(self):
         self.assertEqual(self.request("POST","/api/cards",self.create)["id"],self.k)
         self.assertEqual(len(self.d.cards),1)

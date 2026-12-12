@@ -130,9 +130,10 @@ window.UbuntuPhone = (() => {
         node('input').insertAdjacentHTML('beforebegin','<details id="settings"><summary id="mode-label"></summary>'+
             '<label>Проект на Ubuntu<select id="target"></select></label><div class="bar-line">'+
             '<select id="access" aria-label="Доступ"><option value="read">Чтение</option><option value="write">Правки</option></select>'+
-            '<select aria-label="Модель" id="model"></select></div><p class="note" id="reviewer"></p></details>');
-        node('access').onchange=()=>models(state.card);
-        node('model').onchange=modeLabel;node('target').onchange=modeLabel;
+            '<select aria-label="Модель" id="model"></select></div><label id="review-field">Claude для ревью <select id="review-choice"></select></label><p class="note" id="reviewer"></p></details>');
+        node('access').onchange=()=>models(state.card,node('model').value,node('review-choice').value);
+        node('model').onchange=()=>reviewChoices(state.card,node('review-choice').value);
+        node('review-choice').onchange=modeLabel;node('target').onchange=modeLabel;
         node('send').textContent='Проверить задание';
         document.body.insertAdjacentHTML('beforeend','<dialog id="phone-modal"></dialog>');
         window.phoneBack=()=>{
@@ -164,21 +165,35 @@ window.UbuntuPhone = (() => {
         node('send').disabled=true;node('access').value='read';
         node('card-stage').textContent='';node('card-agent').textContent='';node('card-meta').textContent='';
     }
-    function models(c) {
+    function models(c,selected=c.model,qa=c.reviewer||'') {
         const writing=node('access').value==='write';
-        const options=Object.keys(c.models).filter(m=>!writing||m!=='gpt-6-luna');
-        const selected=options.includes(c.model)?c.model:(writing?'gpt-6.1-terra':'gpt-6-luna');
+        const options=[...new Set([...Object.keys(c.models),...(c.catalog?.engineers||[])])].filter(m=>!writing||m!=='gpt-6-luna');
+        if(!selected||(writing&&selected==='gpt-6-luna'))selected=writing?'gpt-6.1-terra':'gpt-6-luna';
         node('model').replaceChildren(...options.map(m=>new Option(m,m)));
-        if(options.includes(selected))node('model').value=selected;
+        if(!options.includes(selected))node('model').add(new Option(selected+' · недоступна',selected));
+        node('model').value=selected;
+        reviewChoices(c,qa);
+    }
+    function reviewChoices(c,selected) {
+        const model=node('model').value;
+        const choices=c.catalog?.engineers.includes(model)?c.catalog.reviewers:[];
+        const automatic=c.models[model];
+        const picker=node('review-choice');
+        picker.replaceChildren(new Option(automatic?'Авто · '+automatic:'Выберите Claude',''),...choices.map(id=>new Option(id,id)));
+        if(selected&&!choices.includes(selected))picker.add(new Option(selected+' · недоступна',selected));
+        picker.value=selected;
+        node('review-field').hidden=!choices.length&&!selected;
         modeLabel();
     }
     function modeLabel(){
-        const model=node('model').value;
+        const model=node('model').value,qa=node('review-choice').value,c=state.card;
         const access=node('access').selectedOptions[0].textContent;
         const target=node('target').value;
+        const valid=qa?c.catalog?.engineers.includes(model)&&c.catalog.reviewers.includes(qa):c.models[model];
         node('mode-label').textContent=['OpenCode',access,target||'Выберите проект',model].filter(Boolean).join(' · ');
-        node('reviewer').textContent='Проверка · '+(state.card.models[model]||'нет доступной модели');
-        node('send').disabled=!target||!model||!state.card.canStart||previewing;
+        node('reviewer').textContent='Проверка · '+(qa||c.models[model]||'выберите модель');
+        node('reviewer').hidden=!node('review-field').hidden;
+        node('send').disabled=!target||!valid||!c.canStart||previewing;
     }
     function report(p){
         const host=node('report'),stamp=JSON.stringify(p);
@@ -214,13 +229,15 @@ window.UbuntuPhone = (() => {
         node('stop').hidden=true;
         node('input').hidden=node('send').hidden=node('settings').hidden=!c.canStart;
         node('send').textContent='Проверить задание';
-        const signature=JSON.stringify([c.id,c.models,c.projects,c.canStart]);
+        const signature=JSON.stringify([c.id,c.models,c.catalog,c.projects,c.canStart]);
         if(lastOptions!==signature){
+            const same=Boolean(lastOptions);
+            const project=same?node('target').value:c.defaultProject;
             lastOptions=signature;
             node('target').replaceChildren(new Option('Выберите проект',''),...c.projects.map(p=>new Option(p,p)));
-            if(c.projects.includes(c.defaultProject))node('target').value=c.defaultProject;
+            if(c.projects.includes(project))node('target').value=project;
             if(!node('target').value&&c.canStart)node('settings').open=true;
-            models(c);
+            if(same)models(c,node('model').value,node('review-choice').value);else models(c);
         }
         if(!c.canStart&&!c.running){node('card-progress').hidden=false;node('card-progress').textContent='На Ubuntu идёт работа с карточкой.'}
         if(c.hasDraft&&!c.running){node('card-progress').hidden=false;node('card-progress').textContent='Есть черновик на Ubuntu. Закончите его на компьютере.'}
@@ -235,7 +252,7 @@ window.UbuntuPhone = (() => {
         showIssue('');previewing=true;node('send').disabled=true;
         try {
             const p=await request('/cards/'+id+'/preview',{method:'POST',body:{text,write:node('access').value==='write',
-                model:node('model').value,project:node('target').value}});
+                model:node('model').value,reviewer:node('review-choice').value,project:node('target').value}});
             if(state.cardID!==id||node('input').value.trim()!==text)return;
             modal('Проверка задания','<p>'+escaped(p.project)+' · '+(p.repo?'Правки':'Только чтение')+'</p>'+
                 '<p class="note">'+escaped(p.model)+' · проверка '+escaped(p.qa)+'</p><pre>'+escaped(p.task)+'</pre>'+

@@ -90,7 +90,7 @@ def detail(d,k,c):
     data.update(messages=chosen[::-1],queued=[],approvals=[],mode="OpenCode",model=c.get("ocModel",""),
                 engine="Ubuntu",access="",proof=progress(c),status=c["status"],canStart=not draft and k not in d.protected(),
                 defaultProject=c.get("ocProject") or d.settings["projects"].get(c["project"],""),
-                projects=oc.projects(),models=d.oc.models,specialists=d.oc.specialists,hasDraft=draft)
+                projects=oc.projects(),models=d.oc.models,catalog=d.oc.catalog,reviewer=c.get("ocReviewer",""),specialists=d.oc.specialists,hasDraft=draft)
     return data
 
 class PhoneAPI:
@@ -136,9 +136,9 @@ class PhoneAPI:
             text=body["text"].strip()
             if not text or type(body["write"]) is not bool:raise ValueError("Введите поручение и выберите режим.")
             request,prompt=self.compose(dict(c,mode="opencode"),text,[])
-            job=oc.envelope(body["project"],prompt,"",body["write"],body["model"],d.oc.models)
+            job=oc.envelope(body["project"],prompt,"",body["write"],body["model"],d.oc.models,selected=body.get("reviewer",""),catalog=d.oc.catalog)
             dest=oc.destination(body["project"]) if body["write"] else None
-            qa=d.oc.models[body["model"]]
+            qa=job["parameters"].get("opencode_reviewer") or d.oc.models[body["model"]]
             self.pending=(time.monotonic()+300,(k,oc.stamp(c),request,job,dest,qa,d.oc.specialists))
             return dict(token=job["idempotency_key"],task=prompt,model=body["model"],qa=qa,project=body["project"],
                         repo=dest["repo"] if dest else "",base=dest["base"] if dest else "",specialists=d.oc.specialists)

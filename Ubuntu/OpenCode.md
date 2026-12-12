@@ -8,6 +8,12 @@ For a fresh Ubuntu install, run `Ubuntu/build.sh` with Swift available, then `Ub
 
 On Apple Silicon, run `bash build.sh` with the Swift command line tools. Open a card and select OpenCode in the chat’s Mode menu. The preview includes the current instruction, the initial task, recent work and review comments. New text-only cards can begin in a website chat. Save the website answer in the card before switching to a local assistant. The exact preview is sent when confirmed. Refreshing the model list or previewing a task does not start a job. The Mac SSH account must have the Ubuntu client installed in its standard user directory and the controller must be running.
 
+## Choosing models
+
+In a local chat, the model menu uses the installed Codex or Claude Code CLI. Opening the desktop refreshes model metadata and the client checks again every five minutes. Picking an exact version pins that version in the card. The Sonnet automatic setting follows the CLI alias.
+
+In OpenCode, choose the engineer and the independent Claude reviewer in the card. The automatic reviewer uses the controller's existing pair. The preview shows both IDs before confirmation. Android and Mac obtain the available OpenCode models from the Ubuntu controller. Older controllers advertise fixed pairs. If a selected model becomes unavailable, choose another model and preview again.
+
 ## Approval and results
 
 Check the whole prompt, project, model pair and publication destination. A write may publish a branch even with a negative review. Publication never implies acceptance or merge. The separate Jev option allows Chief to send the displayed task to TypeSafe once for advice. Charges may apply.
