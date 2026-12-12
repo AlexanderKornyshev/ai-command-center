@@ -2,6 +2,7 @@
 
 ## Task Center updates · December 2026
 
+- Document the Android upgrade from build 28, pairing checks and the Russian development menu.
 - Open the Development menu in Mac 0.7.30 (build 53) and Android Ubuntu 0.8.3 (build 29) for source excerpts, versioned plans, GitHub changes, CI screenshots and continuation drafts. Keep job confirmation on the existing Ubuntu controller.
 - Review a receipt's GitHub changes and CI, attach selected source lines with @, approve a versioned plan, start a continuation draft and compare CI screenshots from the Ubuntu card.
 - List registered GitHub projects for OpenCode on Ubuntu, Mac and Android. Find a development board by name or repository, including projects with no tasks.
