@@ -1,10 +1,25 @@
 import SwiftUI
 import Foundation
 
+struct UbuntuRequestLimits: Decodable {
+    let taskBytes: Int
+    let maxCalls: Int?
+    var bytes: Int { taskBytes > 0 ? min(taskBytes,16000) : 6000 }
+    var ceiling: Int? { maxCalls.flatMap { (1...48).contains($0) ? $0 : nil } }
+
+    func valid(_ text: String) -> Bool {
+        if text.isEmpty { return true }
+        guard let ceiling, let n = Int(text) else { return false }
+        return String(n) == text && (1...ceiling).contains(n)
+    }
+}
+
 struct UbuntuPreview: Decodable {
+    let limits: UbuntuRequestLimits?
     struct Parameters: Decodable {
         let codex_project, codex_model, codex_task: String
         let opencode_reviewer: String?
+        let opencode_max_calls: Int?
         let codex_read_only: Bool
     }
     struct Body: Decodable {
@@ -50,7 +65,7 @@ private func ubuntuHex(_ value: String?, _ length: Int) -> Bool {
 }
 
 struct UbuntuJob: Codable, Equatable {
-    let previewData: Data
+    private(set) var previewData: Data
     var originalMessage: String?
     var jevRequested: Bool
     var id: String?
@@ -61,6 +76,21 @@ struct UbuntuJob: Codable, Equatable {
     var reason: String?
     var error: String?
     var missing = false
+
+    // A resumed job must retain the exact approved body, including any budget.
+    mutating func setCallLimit(_ value: Int) throws {
+        guard id == nil, state == "creating", let p = preview,
+              p.params.opencode_max_calls == nil, p.limits?.valid(String(value)) == true,
+              var root = try JSONSerialization.jsonObject(with:previewData) as? [String:Any],
+              var body = root["body"] as? [String:Any],
+              var params = body["parameters"] as? [String:Any] else {
+            throw BuroError(L("Проверьте лимит вызовов Anthropic."))
+        }
+        params["opencode_max_calls"] = value
+        body["parameters"] = params
+        root["body"] = body
+        previewData = try JSONSerialization.data(withJSONObject:root)
+    }
 
     var preview: UbuntuPreview? { try? JSONDecoder().decode(UbuntuPreview.self,from:previewData) }
     var terminal: Bool { ["completed","failed","cancelled"].contains(state) }
@@ -86,6 +116,7 @@ private struct UbuntuStatus: Decodable {
     let missing: Bool?
 }
 private struct UbuntuModels: Decodable {
+    let limits: UbuntuRequestLimits?
     struct Catalog: Decodable { let engineers, reviewers: [String] }
     let catalog: Catalog?
     let models: [String:String]
@@ -304,9 +335,10 @@ struct UbuntuCardPanel: View {
     private var localBusy: Bool {
         agents.scheduled(card.id) || card.stage == .awaitingAnswer || store.draftImports[card.id] != nil
     }
-    private var chatRequest: CardChatRequest { card.ubuntuRequest(draft) }
+    private var taskLimit: Int { settings?.limits?.bytes ?? 6000 }
+    private var chatRequest: CardChatRequest { card.ubuntuRequest(draft, limit:taskLimit) }
     private var canPreview: Bool {
-        !localBusy && !draft.trim.isEmpty && chatRequest.text.utf8.count <= 6000 && models.contains(model) && selectedQA != nil
+        !localBusy && !draft.trim.isEmpty && chatRequest.text.utf8.count <= taskLimit && models.contains(model) && selectedQA != nil
             && settings?.projects.contains(project) == true && (predecessor.isEmpty || ubuntuHex(predecessor,32))
     }
     private func resetModel() {
@@ -344,7 +376,7 @@ struct UbuntuCardPanel: View {
             let data = try await UbuntuCalls.load(request)
             let job = UbuntuJob(previewData:data,originalMessage:message,jevRequested:false)
             guard let p = job.preview, p.params.codex_project == project, p.params.codex_model == model,
-                  p.qa == selectedQA, (p.params.opencode_reviewer ?? "") == reviewer, p.params.codex_task == packet, chatRequest.text == packet, draft.trim == message,
+                  p.params.opencode_max_calls == nil, p.qa == selectedQA, (p.params.opencode_reviewer ?? "") == reviewer, p.params.codex_task == packet, chatRequest.text == packet, draft.trim == message,
                   p.write == write, write == (p.dest != nil), (p.after ?? "") == predecessor,
                   p.binding == (write ? source : nil),
                   (p.body.opencode_after ?? "") == predecessor else {
@@ -353,7 +385,7 @@ struct UbuntuCardPanel: View {
             consent = UbuntuConsent(job:job,resume:false)
         } catch { issue = error.localizedDescription }
     }
-    private func send(_ choice: UbuntuConsent, jev: Bool) async {
+    private func send(_ choice: UbuntuConsent, jev: Bool, maxCalls: Int?) async {
         guard let current = store.workingCard(card.id), let p = choice.job.preview, !UbuntuCalls.busy.contains(card.id) else {
             issue = "Дождитесь ответа контроллера и повторите проверку."
             return
@@ -365,13 +397,17 @@ struct UbuntuCardPanel: View {
             job = pending
         } else {
             guard !localBusy, current.ubuntuJob == nil, current.draft.trim == job.originalMessage,
-                  current.ubuntuRequest(current.draft).text == p.params.codex_task,
+                  current.ubuntuRequest(current.draft,limit:taskLimit).text == p.params.codex_task,
                   current.ubuntuPlan == card.ubuntuPlan, current.ubuntuSource == card.ubuntuSource,
                   p.params.codex_project == project, p.write == write, (p.after ?? "") == predecessor,
                   current.project == card.project, current.stage != .awaitingAnswer else {
                 issue = "Карточка изменилась. Проверьте задание заново."
                 return
             }
+        }
+        if !choice.resume, let maxCalls {
+            do { try job.setCallLimit(maxCalls) }
+            catch { issue = error.localizedDescription; return }
         }
         job.jevRequested = jev
         guard store.edit(card.id, { $0.ubuntuJob = job; $0.stage = job.stage }) else { return }
@@ -394,12 +430,12 @@ struct UbuntuCardPanel: View {
             }.padding(14).frame(maxWidth:.infinity,alignment:.leading)
         }.frame(maxWidth:.infinity,maxHeight:.infinity).background(Color.panel,in:RoundedRectangle(cornerRadius:11))
         .sheet(isPresented:$development) {
-            UbuntuDevelopment(store:store,card:card,project:project,after:predecessor,draft:$draft)
+            UbuntuDevelopment(store:store,card:card,project:project,after:predecessor,draft:$draft,taskLimit:taskLimit)
                 .id(card.id)
         }
         .sheet(item:$consent) { choice in
             if let p = choice.job.preview {
-                UbuntuConsentView(preview:p,accept:{ jev in Task { await send(choice,jev:jev) } }).id(choice.id)
+                UbuntuConsentView(preview:p,resume:choice.resume,accept:{ jev, cap in Task { await send(choice,jev:jev,maxCalls:cap) } }).id(choice.id)
             }
         }
         .alert("Запросить отмену в Job Manager?",isPresented:Binding(get:{cancelJob != nil},set:{if !$0 {cancelJob = nil}}),presenting:cancelJob) { job in
@@ -495,12 +531,12 @@ struct UbuntuCardPanel: View {
                     if text == "@", !project.isEmpty, !localBusy { draft = ""; development = true }
                 }
             HStack {
-                Text("\(chatRequest.text.utf8.count) из 6 000 байт" + (chatRequest.shortened ? " · история сокращена" : "")).font(.caption)
+                Text("\(chatRequest.text.utf8.count) из \(taskLimit) байт" + (chatRequest.shortened ? " · история сокращена" : "")).font(.caption)
                 Spacer()
                 Button("Проверить задание") { Task { await prepare() } }
                     .buttonStyle(SolidButton()).disabled(!canPreview)
             }
-            if chatRequest.text.utf8.count > 6000 { Text("Сократите новое поручение до доступного объёма.").foregroundStyle(.orange) }
+            if chatRequest.text.utf8.count > taskLimit { Text("Сократите новое поручение до доступного объёма.").foregroundStyle(.orange) }
             if !(card.draftDocuments ?? []).isEmpty { Text("Вложения Mac не входят в запрос. Вставьте нужную выдержку в сообщение.").font(.caption) }
             if localBusy { Text("Сначала завершите локальную задачу этой карточки.").foregroundStyle(.orange) }
         }.disabled(loading)
@@ -509,7 +545,10 @@ struct UbuntuCardPanel: View {
 
 private struct UbuntuConsentView: View {
     let preview: UbuntuPreview
-    let accept: (Bool) -> Void
+    let resume: Bool
+    let accept: (Bool,Int?) -> Void
+    @ViewState private var budget = ""
+    private var validBudget: Bool { budget.isEmpty || preview.limits?.valid(budget) == true }
     @Environment(\.dismiss) private var dismiss
     @ViewState private var paid = false
     @ViewState private var publish = false
@@ -538,16 +577,31 @@ private struct UbuntuConsentView: View {
                 Toggle("Разрешаю ведущему один раз запросить рекомендацию Jev для этого задания. TypeSafe получит весь запрос выше. Возможна оплата. Роль выбирает ведущий. После перезапуска контроллера разрешение утратит силу.",isOn:$jev)
                 Text("Ключ Jev настраивается только в клиенте Ubuntu.").font(.caption).foregroundStyle(.secondary)
             }
+            if resume {
+                if let cap = preview.params.opencode_max_calls {
+                    Text(L("Максимум вызовов Anthropic") + " · \(cap)")
+                }
+            } else if let cap = preview.limits?.ceiling {
+                HStack {
+                    Text(L("Максимум вызовов Anthropic"))
+                    TextField("1–\(cap)", text:$budget).frame(width:85)
+                }
+                if validBudget {
+                    Text(L("Пустое поле сохраняет обычные лимиты. Введённый предел включает служебные вызовы и может остановить ревью.")).font(.caption)
+                } else {
+                    Text(L("Проверьте лимит вызовов Anthropic.")).foregroundStyle(.orange)
+                }
+            }
             Toggle("Разрешаю один запуск с возможной оплатой API, включая Anthropic. Сумма заранее неизвестна.",isOn:$paid)
             HStack {
                 Button("Назад") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button(preview.write ? "Запустить с публикацией" : "Запустить один раз") {
-                    guard permitted else { return }
+                    guard permitted && validBudget else { return }
                     submitted = true
-                    accept(jev)
+                    accept(jev,Int(budget))
                     dismiss()
-                }.buttonStyle(SolidButton()).disabled(!permitted)
+                }.buttonStyle(SolidButton()).disabled(!permitted || !validBudget)
             }
         }.toggleStyle(.checkbox).fixedSize(horizontal:false,vertical:true).padding(20).frame(width:545)
     }

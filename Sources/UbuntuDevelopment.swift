@@ -13,12 +13,12 @@ struct UbuntuPlan: Codable, Equatable {
 }
 
 extension Card {
-    func ubuntuRequest(_ original: String) -> CardChatRequest {
+    func ubuntuRequest(_ original: String, limit: Int = 6000) -> CardChatRequest {
         var message = original
         if let plan = ubuntuPlan, let s = plan.scope {
             message = "Согласованный план · \(s.repo) · \(s.sha)\n\(plan.text)\n\n" + original
         }
-        return CardChatRequest(card:self,message:message,limit:6000)
+        return CardChatRequest(card:self,message:message,limit:limit)
     }
 
     func ubuntuBinding(_ project:String, _ write:Bool, _ after:String) throws -> UbuntuScope? {
@@ -81,6 +81,7 @@ struct UbuntuDevelopment: View {
     let card: Card
     let project, after: String
     @Binding var draft: String
+    var taskLimit = 6000
     @Environment(\.dismiss) private var dismiss
     @ViewState private var section = 0
     @ViewState private var query = ""
@@ -206,7 +207,7 @@ struct UbuntuDevelopment: View {
                         if let old = card.ubuntuSource, old != s { issue = "Очистите прежний фрагмент перед сменой версии."; return }
                         guard store.edit(card.id,{ $0.ubuntuSource = s }) else { return }
                         append("Материал · \(s.repo) · \(file) · \(first)–\(last) · \(s.sha)\n\(snippet)")
-                    }.disabled(snippet.trim.isEmpty || snippet.utf8.count > 6000)
+                    }.disabled(snippet.trim.isEmpty || snippet.utf8.count > taskLimit)
                 }
             }
         } else {

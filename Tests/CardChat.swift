@@ -21,6 +21,18 @@ import Foundation
         let small = CardChatRequest(card:card,message:prompt,limit:6000)
         precondition(small.shortened && small.text.utf8.count <= 6000 && small.text.hasSuffix(prompt))
         precondition(small.text.contains("Повторное ревью"))
+        let longPrompt = String(repeating:"я",count:4400) + prompt
+        let expanded = card.ubuntuRequest(longPrompt,limit:16000)
+        precondition(expanded.text.hasSuffix(longPrompt) && card.ubuntuRequest(prompt).text == small.text)
+        precondition(expanded.text.utf8.count > 6000 && expanded.text.utf8.count <= 16000)
+        let limits = UbuntuRequestLimits(taskBytes:16000,maxCalls:12)
+        precondition(limits.valid("") && limits.valid("1") && limits.valid("12"))
+        precondition(!limits.valid("0") && !limits.valid("13") && !limits.valid("1.0"))
+        let data = Data(#"{"specialists":false,"qa":"review","limits":{"taskBytes":16000,"maxCalls":12},"body":{"idempotency_key":"x","parameters":{"codex_model":"model","codex_task":"question","codex_project":"project","codex_read_only":true}}}"#.utf8)
+        var job = UbuntuJob(previewData:data,jevRequested:false)
+        try job.setCallLimit(4)
+        precondition(job.preview?.params.opencode_max_calls == 4 && job.preview?.params.codex_task == "question")
+        precondition((try? job.setCallLimit(5)) == nil)
         card.chatRoute = .openCode
         card.draft = prompt
         card.pendingWebsiteQuestions = ["chatGPT":"Первый вопрос"]

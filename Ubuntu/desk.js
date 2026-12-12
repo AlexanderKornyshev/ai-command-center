@@ -105,20 +105,36 @@ function ocPreview(x){
  const trusted=S.settings.ocTrust||[],project=x.p.codex_project;
  if(!write&&trusted.includes(project))consent.checked=true;
  const remember=node('input');remember.type='checkbox';remember.checked=trusted.includes(project);
- const allowed=()=>consent.checked&&(!write||publish.checked);
+ const cap=x.limits?.maxCalls;
+ const budget=node('input');budget.type='text';budget.inputMode='numeric';
+ const supported=!x.resume&&Number.isInteger(cap)&&cap>0;
+ const validBudget=()=>!supported||budget.value===''||(/^[1-9][0-9]*$/.test(budget.value)&&Number(budget.value)<=cap);
+ const allowed=()=>consent.checked&&(!write||publish.checked)&&validBudget();
  const launch=btn(write?'Запустить с публикацией':'Запустить один раз',()=>{
   if(!allowed()||launch.disabled)return;
   if(!write&&remember.checked!==trusted.includes(project)){
    S.settings.ocTrust=remember.checked?[...trusted,project]:trusted.filter(v=>v!==project);post('prefs',{ocTrust:S.settings.ocTrust})
   }
-  launch.disabled=true;d.close();post(x.resume?'ocConfirm':'ocStart',{key:x.key,token:x.token,publish:write?x.dest.repo:null,jev:jev.checked})
+  launch.disabled=true;d.close();post(x.resume?'ocConfirm':'ocStart',{key:x.key,token:x.token,publish:write?x.dest.repo:null,jev:jev.checked,maxCalls:supported&&budget.value?Number(budget.value):undefined})
  },'primary');launch.disabled=!allowed();consent.onchange=publish.onchange=()=>launch.disabled=!allowed();
  d.append(node('b','accent',x.p.codex_project+' · Ubuntu · '+x.p.codex_model+' · ревью '+(x.qa||'claude-sonnet-5-5')),
  node('p','',write?'Команда изучит проект, изменит файлы в отдельной копии и проверит правки.'+(x.after?'':' За основу берётся ветка '+x.dest.base+' на GitHub, без локальных правок.'):'Команда изучит проект и проверит ответ. Файлы не изменятся.'),
- node('small','','Весь запрос · '+format(new TextEncoder().encode(x.p.codex_task).length)+' из 6 000 байт'),pre);
+ node('small','','Весь запрос · '+format(new TextEncoder().encode(x.p.codex_task).length)+' из '+format(x.limits?.taskBytes||S.ocLimits?.taskBytes||6000)+' байт'),pre);
  if(x.omitted)d.append(node('p','amber','История сокращена на '+format(x.omitted)+' байт. Проверьте текст выше.'));
  if(x.referred)d.append(node('p','amber','Фрагменты исходников не поместились и переданы ссылкой на файл и строки: '+x.referred+'. Команда прочитает их в репозитории.'));
  const est=ocEstimate(project,write);
+ if(supported){
+  const field=node('label','stat'),hint=node('small','muted');
+  budget.placeholder='1–'+cap;budget.style.width='7em';
+  field.append(node('span','','Максимум вызовов Anthropic'),budget);
+  const validate=()=>{
+   hint.textContent=validBudget()?'Пустое поле сохраняет обычные лимиты. Введённый предел включает служебные вызовы и может остановить ревью. Оценка учитывает только основные вызовы.':'Введите целое число от 1 до '+cap+' или оставьте поле пустым.';
+   hint.className=validBudget()?'muted':'amber';launch.disabled=!allowed()
+  };
+  budget.oninput=validate;validate();d.append(field,hint)
+ }else if(x.resume&&x.p.opencode_max_calls){
+  d.append(node('small','','Максимум вызовов Anthropic · '+x.p.opencode_max_calls))
+ }
  d.append(node('small','muted',est?'Оценка по прошлым заданиям ('+est.n+') в '+project+': обычно '+est.median+' вызовов Anthropic, максимум '+est.max+'. Точную сумму смотрите у провайдера.':'Оценки пока нет: в этом проекте ещё не было заданий с данными о вызовах.'));
  if(write){
   const permission=node('label','stat');
@@ -1275,7 +1291,7 @@ function details(){
   picker.id='ocProject';run.disabled=!picker.value||$('ocModel')?.dataset.ready!=='true';
   const project=row(node('small','','Репозиторий Ubuntu'),picker);project.classList.add('projectLine');foot.append(project);
   if(c.ocWrite===true)project.append(node('small','accent','Правки и проверка в отдельной ветке GitHub. Без слияния.'));
-  note.textContent='До 6 000 байт с контекстом. Возможна оплата API.';
+  note.textContent='До '+format(S.ocLimits?.taskBytes||6000)+' байт с контекстом. Возможна оплата API.';
  }
  foot.classList.add('draftControls');
  shortcuts.classList.add('draftActions');shortcuts.append(row(save,run));
@@ -1297,8 +1313,8 @@ function receive(x){
   S=x;pid=S.settings.projects[S.settings.project]?S.settings.project:Object.keys(S.settings.projects)[0]||'';theme();width(S.settings.width||44);
   const rows=shown();pick(rows.some(([k])=>k===S.settings.selected)?S.settings.selected:rows[0]?.[0]);renderLimits()
  }else if(x.event==='models'){
-  if(!S||JSON.stringify([S.ocCatalog,S.claudeModels,S.codexModels,S.ocModels,S.ocSpecialists,S.ocChains])===JSON.stringify([x.ocCatalog,x.claudeModels,x.codexModels,x.ocModels,x.ocSpecialists,x.ocChains]))return;
-  S.ocCatalog=x.ocCatalog;S.claudeModels=x.claudeModels;S.codexModels=x.codexModels;S.ocModels=x.ocModels;S.ocSpecialists=x.ocSpecialists;S.ocChains=x.ocChains;
+  if(!S||JSON.stringify([S.ocCatalog,S.claudeModels,S.codexModels,S.ocModels,S.ocSpecialists,S.ocChains,S.ocLimits])===JSON.stringify([x.ocCatalog,x.claudeModels,x.codexModels,x.ocModels,x.ocSpecialists,x.ocChains,x.ocLimits]))return;
+  S.ocCatalog=x.ocCatalog;S.claudeModels=x.claudeModels;S.codexModels=x.codexModels;S.ocModels=x.ocModels;S.ocSpecialists=x.ocSpecialists;S.ocChains=x.ocChains;S.ocLimits=x.ocLimits;
   const controls=$('modeChoices');
   if(controls&&card()){
    controls.replaceChildren();modeControls(card(),controls);

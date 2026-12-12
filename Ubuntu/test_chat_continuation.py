@@ -19,6 +19,15 @@ class ChatContinuation(unittest.TestCase):
         self.assertFalse(c['materials'][0]['pending'])
         self.assertIn('Согласованное требование',c['text'])
 
+    def test_history_expands_only_when_supported(self):
+        c=dict(self.card,original="ю"*20000,events=[dict(engine="Claude Code",answer="я"*18000)],turns=[])
+        _,small=compose(c,"Проверить",[])
+        _,large=compose(c,"Проверить",[],16000)
+        self.assertLessEqual(len(small.encode()),6000)
+        self.assertGreater(len(large.encode()),6000)
+        self.assertLessEqual(len(large.encode()),16000)
+        self.assertTrue(large.endswith("Проверить"))
+
     def test_large_source_excerpt_is_referred_by_lines_for_opencode(self):
         base=dict(project='example',repo='owner/example',base='main',sha='a'*40,after='')
         big='\n'.join('строка %d'%i for i in range(900))
@@ -43,6 +52,7 @@ class ChatContinuation(unittest.TestCase):
 
     def test_preview_through_card_dispatch(self):
         host = Mock()
+        host.oc.limits = {"taskBytes":6000,"maxCalls":None}
         host.sites.pending = None
         host.busy = {}
         host.reading_files = set()

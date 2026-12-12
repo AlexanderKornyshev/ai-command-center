@@ -346,8 +346,9 @@ window.UbuntuPhone = (() => {
                     v.append(el('p',file.scope.project+' · '+file.scope.sha.slice(0,12)+' · строк '+lines.length),
                         el('small','Первая строка'),a,el('small','Последняя строка'),b,pre,
                         button('Вставить в черновик',()=>{
-                            if(!pre.textContent.trim()||new TextEncoder().encode(pre.textContent).length>6000)
-                                throw new Error('Выберите непустой фрагмент до 6 000 байт.');
+                            const limit=state.card?.limits?.taskBytes||6000;
+                            if(!pre.textContent.trim()||new TextEncoder().encode(pre.textContent).length>limit)
+                                throw new Error('Выберите непустой фрагмент до '+limit+' байт.');
                             append('Материал · '+path+' · '+a.value+'–'+b.value+' · '+file.scope.sha+'\n'+pre.textContent,file.scope);
                         },true));
                 })));
@@ -430,18 +431,25 @@ window.UbuntuPhone = (() => {
             const p=await request('/cards/'+id+'/preview',{method:'POST',body:{text,write:node('access').value==='write',
                 model:node('model').value,reviewer:node('review-choice').value,project:node('target').value,source:sourceScopes.get(id)}});
             if(state.cardID!==id||node('input').value.trim()!==text)return;
+            const cap=p.limits?.maxCalls;
+            const canLimit=Number.isInteger(cap)&&cap>0;
             modal('Проверка задания','<p>'+escaped(p.project)+' · '+(p.repo?'Правки':'Только чтение')+'</p>'+
                 '<p class="note">'+escaped(p.model)+' · проверка '+escaped(p.qa)+'</p><pre>'+escaped(p.task)+'</pre>'+
+                '<p class="note">'+new TextEncoder().encode(p.task).length+' из '+(Number(p.limits?.taskBytes)||6000)+' байт</p>'+
+                (canLimit?'<label>Максимум вызовов Anthropic <input id="max-calls" type="text" inputmode="numeric" placeholder="1–'+cap+'"></label><p class="note">Оставьте пустым для обычных лимитов. Введённый предел включает служебные вызовы и может остановить ревью.</p>':'')+
                 (p.specialists?'<label><input id="jev" type="checkbox"> Разрешить рекомендацию Jev</label>':'')+
                 (p.repo?'<label><input type="checkbox" id="publish"> Разрешаю публикацию отдельной ветки в '+escaped(p.repo)+' от '+escaped(p.base)+'. Без слияния.</label>':'')+
                 '<label><input type="checkbox" id="paid"> Подтверждаю один запуск и возможные расходы API.</label>',
                 'Запустить',async dlg=>{
+                    const raw=canLimit?node('max-calls').value:'';
+                    if(raw!==''&&(!/^[1-9][0-9]*$/.test(raw)||Number(raw)>cap))
+                        throw new Error('Введите целое число от 1 до '+cap+' или оставьте поле пустым.');
                     if(!node('paid').checked || (p.repo&&!node('publish').checked))throw new Error('Подтвердите условия запуска.');
                     if(state.cardID!==id||!state.card?.canStart)throw new Error('Состояние изменилось. Обновите задачу.');
                     dlg.close();node('send').disabled=true;node('input').readOnly=true;
                     try{
                         const response=await request('/cards/'+id+'/start',{method:'POST',body:{paid:true,token:p.token,
-                            publish:p.repo,jev:!!node('jev')?.checked}});
+                            publish:p.repo,jev:!!node('jev')?.checked,maxCalls:raw?Number(raw):undefined}});
                         drafts.delete(id);sourceScopes.delete(id);
                         if(state.cardID===id){node('input').value='';renderCard(response.card)}
                     }catch(error){
