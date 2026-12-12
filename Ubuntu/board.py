@@ -244,7 +244,16 @@ class Window(Gtk.ApplicationWindow):
         d=Gtk.FileChooserDialog(title="Новый файл" if saving else "Текстовый файл UTF-8",transient_for=self,
             action=Gtk.FileChooserAction.SAVE if saving else Gtk.FileChooserAction.OPEN)
         d.add_buttons("Отмена",Gtk.ResponseType.CANCEL,"Сохранить" if saving else "Добавить",Gtk.ResponseType.OK)
-        if saving:d.set_current_name("Результат.txt")
+        if saving:
+            d.set_current_name("Результат.txt")
+            for name,pattern in (("Текст (.txt)","*.txt"),("Markdown (.md)","*.md"),("Word (.docx)","*.docx")):
+                f=Gtk.FileFilter();f.set_name(name);f.add_pattern(pattern);d.add_filter(f)
+            # Picking a format renames the file to match, so .docx is one click away.
+            def renamed(dialog,_):
+                ext=(dialog.get_filter().get_name().split("(")[-1].rstrip(")")) if dialog.get_filter() else ""
+                current=dialog.get_current_name() or "Результат"
+                dialog.set_current_name(current.rsplit(".",1)[0]+ext)
+            d.connect("notify::filter",renamed)
         name=d.get_filename() if d.run()==Gtk.ResponseType.OK else None
         d.destroy()
         return Path(name) if name else None

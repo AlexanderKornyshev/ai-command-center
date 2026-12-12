@@ -18,4 +18,4 @@ jobs:
           node --check development.js
           node --check ../Android/src/ubuntu/assets/ubuntu.js
           bash -n install.sh
-          python3 -B -m unittest test_opencode test_card_transfer test_sessions test_pages test_material test_model_catalog test_development test_mobile test_sources test_chat_continuation test_desk_removal test_limits test_notify
+          python3 -B -m unittest test_opencode test_card_transfer test_sessions test_pages test_material test_model_catalog test_development test_mobile test_sources test_chat_continuation test_desk_removal test_limits test_notify test_docx

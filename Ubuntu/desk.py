@@ -11,6 +11,7 @@ import base64
 import datetime
 import json
 import os
+import re
 import threading
 import time
 import uuid
@@ -22,6 +23,7 @@ from board import Gtk, GLib, Window, HOME, HERE, DEFAULTS, MODES, ROLES, EXAMPLE
 import chats, opencode_jobs as oc
 import dictation
 import notify
+import docx
 from mobile import PhoneAccess
 from local import CLAUDE_EFFORTS, CODEX_EFFORTS, codex_models, claude_models, claude_choice, refresh_cli_models
 from limits import fetch, choose
@@ -365,7 +367,12 @@ class Desk(Gtk.ApplicationWindow):
         detached=sources.remove(markers,projects,cards)
         if self.protected().intersection(detached):
             raise ValueError("Сначала завершите работу с активной задачей.")
-        settings=dict(self.settings,projects=projects,removed=sorted(self.removed|markers))
+        trash=dict(self.settings.get("trash",{}))
+        for m in markers:
+            name=next((n for p,n in self.settings["projects"].items() if "p"+sources.pid(p)==m),None) if m[0]=="p" else \
+                 (self.cards.get("card-"+m[1:],{}).get("title") or "Без названия")
+            if name:trash[m]=dict(name=name,at=date())
+        settings=dict(self.settings,projects=projects,removed=sorted(self.removed|markers),trash=trash)
         if settings.get("project") not in projects:settings["project"]=next(iter(projects),"")
         if settings.get("selected") in detached:settings["selected"]=""
         put("settings",settings)
@@ -373,6 +380,48 @@ class Desk(Gtk.ApplicationWindow):
         self.removed.update(markers)
         if self.oc.preview and self.oc.preview[0] in detached:self.oc.preview=None
         return detached
+
+    def trash_items(self):
+        """Removed cards still on disk. The shared removal stays; restoring makes a new card."""
+        names=self.settings.get("trash",{})
+        items=[]
+        for p in sorted(DATA.glob("card-*.json")):
+            if p.is_symlink():continue
+            uid=p.stem[5:]
+            try:c=json.loads(p.read_text())
+            except (OSError,ValueError):continue
+            if not isinstance(c,dict) or not isinstance(c.get("project"),str):continue
+            pm="p"+sources.pid(c["project"])
+            if ("c"+uid not in self.removed and pm not in self.removed) or p.stem in self.settings.get("restored",[]):continue
+            items.append(dict(key=p.stem,title=c.get("title") or "Без названия",
+                              project=names.get(pm,{}).get("name") or self.settings["projects"].get(c["project"],""),
+                              removed=(names.get("c"+uid) or names.get(pm) or {}).get("at",""),
+                              answers=sum(1 for t in [*c.get("turns",[]),c] for e in t.get("events",[]) if e.get("answer"))))
+        items.sort(key=lambda x:x["removed"],reverse=True)
+        return items[:200]
+
+    def restore(self,k):
+        p=DATA/(k+".json")
+        if not re.fullmatch(r"card-[0-9a-f]{32}",k) or p.is_symlink() or not p.is_file():
+            raise ValueError("Задача в корзине не найдена.")
+        c=json.loads(p.read_text())
+        pm="p"+sources.pid(c["project"])
+        if "c"+k[5:] not in self.removed and pm not in self.removed:raise ValueError("Задача уже на доске.")
+        if c["project"] not in self.settings["projects"]:
+            name=self.settings.get("trash",{}).get(pm,{}).get("name") or "Восстановленные"
+            pid=next((q for q,n in self.settings["projects"].items() if n==name),None) or uuid.uuid4().hex
+            self.settings["projects"][pid]=name
+            c["project"]=pid
+        for f in ("oc","mac"):c.pop(f,None)
+        c.update(stage="review" if c.get("stage")=="active" else c.get("stage","inbox"),archive=False)
+        if k in self.settings.get("restored",[]):raise ValueError("Эта задача уже возвращена.")
+        self.settings["restored"]=[*self.settings.get("restored",[]),k][-500:]
+        new="card-"+uuid.uuid4().hex
+        self.cards[new]=c
+        self.changed([new])
+        self.update(new,True)
+        self.sync()
+        self.send("trash",items=self.trash_items())
 
     def remove_entry(self,m):
         project=m["action"]=="removeProject"
@@ -388,7 +437,7 @@ class Desk(Gtk.ApplicationWindow):
         subject=(f"проект «{name}» вместе с задачами (включая архив, всего {len(keys)})"
                  if project else f"задачу «{name}» вместе с перепиской")
         scope=" на Ubuntu и Mac" if self.cfg.get("ssh") else ""
-        if not self.confirm(f"Убрать {subject} из Центра задач{scope}?\n\nПапки, файлы, репозитории и исходные чаты сохранятся."):return
+        if not self.confirm(f"Убрать {subject} из Центра задач{scope}?\n\nПапки, файлы, репозитории и исходные чаты сохранятся. Переписку можно вернуть из «Корзины» на этом компьютере."):return
         if target()!=(marker,name,keys):raise ValueError("Состав доски изменился. Проверьте выбор ещё раз.")
         detached=self.detach({marker})
         self.send("changed",projects=self.settings["projects"],cards={},detached=detached)
@@ -435,7 +484,12 @@ class Desk(Gtk.ApplicationWindow):
         if keys or projects!=names or new:self.changed(keys,detached)
         put("sync",rows)
         if response["conflicts"]:
-            self.send("notice",text="Одновременные правки. Сохранена первая версия поля. Другой вариант записан на Mac в журнал обмена.")
+            items=[dict(key="card-"+x["id"][1:],title=self.cards.get("card-"+x["id"][1:],{}).get("title","") or "Задача",
+                        field=x["field"],local=x["local"],shared=x["shared"])
+                   for x in response["conflicts"] if x.get("field") in ("title","stage","star","archive")
+                   and "card-"+x["id"][1:] in self.cards]
+            if items:self.send("conflicts",items=items[:20])
+            else:self.send("notice",text="Одновременные правки. Сохранена первая версия поля. Другой вариант записан на Mac в журнал обмена.")
         self.send("sync",state="Mac · "+date()[11:16])
 
     def import_sources(self):
@@ -477,6 +531,8 @@ class Desk(Gtk.ApplicationWindow):
         if action=="sync":self.sync();self.import_sources();return
         if action=="phone":return self.phone.panel()
         if action in ("removeProject","delete"):return self.remove_entry(m)
+        if action=="trash":return self.send("trash",items=self.trash_items())
+        if action=="restore":return self.restore(m["card"])
         if action=="clipboard":
             if m["command"] in ("Cut","Copy","Paste","SelectAll","Undo","Redo"):
                 self.view.execute_editing_command(m["command"])
@@ -545,6 +601,7 @@ class Desk(Gtk.ApplicationWindow):
             if k!=pk:return
             if action=="webInsert":self.sites.insert();return
             if action=="webSelection":self.sites.take_selection();return
+            if action=="webLast":self.sites.take_selection(last=True);return
             if action=="webCopy":
                 Gtk.Clipboard.get(chats.Gdk.SELECTION_CLIPBOARD).set_text(prompt,-1)
                 self.send("notice",text="Нажмите Ctrl + V в поле сообщения на сайте.")
@@ -611,7 +668,9 @@ class Desk(Gtk.ApplicationWindow):
             p=self.file(True)
             if p:
                 try:
-                    with p.open("x",encoding="utf-8") as f:f.write(text)
+                    if p.suffix.lower()==".docx":docx.write(p,text)
+                    else:
+                        with p.open("x",encoding="utf-8") as f:f.write(text)
                 except FileExistsError:raise ValueError("Такой файл существует. Выберите новое имя.")
                 self.send("notice",text="Сохранено в "+p.name)
             return

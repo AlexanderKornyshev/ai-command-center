@@ -418,7 +418,8 @@ function draw(){
  $('starred').textContent=star?'★':'☆';$('starred').classList.toggle('on',star);
  const projects=caption('Проекты');projects.append(btn('＋',newProject,'','Добавить проект'));
 const now=Object.entries(S.cards).filter(([k])=>S.busy.includes(k));
- nav.replaceChildren(navBtn('▥','Статистика',statistics),navBtn('▤','Архив задач',()=>narrow('archive',null),filter==='archive',list.length-items.length));
+ nav.replaceChildren(navBtn('▥','Статистика',statistics),navBtn('▤','Архив задач',()=>narrow('archive',null),filter==='archive',list.length-items.length),
+  navBtn('♲','Корзина',()=>{modal('Корзина').append(node('p','muted','Загружаем…'));post('trash')}));
  if(now.length){
   nav.append(caption('Агенты онлайн'));
   for(const [k,c] of now){
@@ -997,6 +998,37 @@ function quickReplies(){
  bar.append(btn('✎',editReplies,'bare','Изменить готовые сообщения'));
  return bar
 }
+function trashList(items){
+ const d=modal('Корзина');
+ d.append(node('p','muted','Удалённые задачи остаются на этом компьютере. «Вернуть» создаёт новую карточку с той же перепиской. На Mac удаление не отменяется, новая карточка появится там как новая.'));
+ if(!items.length){d.append(node('p','','Корзина пуста.'));return}
+ const list=node('div');list.style.cssText='max-height:60vh;overflow:auto';
+ for(const it of items){
+  list.append(row(node('span','grow',it.title+(it.project?' · '+it.project:'')+' · ответов '+it.answers+(it.removed?' · удалена '+it.removed.slice(0,16):'')),
+   btn('Вернуть',e=>{e.target.disabled=true;post('restore',{card:it.key})},'bare accent')))
+ }
+ d.append(list)
+}
+// Both machines edited the same field. The shared value won; offer to put the Ubuntu value back.
+function conflicts(items){
+ const names={title:'Название',stage:'Этап',star:'Звезда',archive:'Архив'};
+ const stages={inbox:'Разобрать',ready:'Очередь',review:'На проверке',done:'Готово'};
+ const show=(f,v)=>f==='stage'?stages[v]||v:['star','archive'].includes(f)?(v==='1'?'да':'нет'):v;
+ const d=modal('Изменения на двух компьютерах');
+ d.append(node('p','muted','Одно поле изменили и на Ubuntu, и на Mac. Сейчас сохранён вариант общей доски. Выберите, что оставить.'));
+ for(const it of items){
+  const box=node('div','stat');
+  box.append(node('b','',it.title+' · '+(names[it.field]||it.field)),
+   node('p','','Общая доска: '+show(it.field,it.shared)),node('p','','Ubuntu: '+show(it.field,it.local)));
+  const keep=btn('Оставить вариант Ubuntu',()=>{
+   if(!S.cards[it.key])return;
+   edit({[it.field]:['star','archive'].includes(it.field)?it.local==='1':it.local},it.key);
+   keep.disabled=true;post('sync');notice('Вариант Ubuntu отправлен на общую доску.')
+  });
+  box.append(row(keep,btn('Оставить общий',e=>{e.target.closest('.stat').remove();if(!d.querySelector('.stat'))d.close()},'bare')));
+  d.append(box)
+ }
+}
 function editReplies(){
  const d=modal('Готовые сообщения'),ta=node('textarea');
  ta.style.cssText='width:100%;height:30vh;padding:10px';
@@ -1055,8 +1087,8 @@ function webPanel(c,el){
  const insert=btn('Вставить вопрос',()=>post('webInsert'),'primary');
  panel.append(node('b','','1. Отправьте вопрос на сайте слева'),node('small','','Выберите разговор слева и нажмите «Вставить вопрос». Проверьте текст и отправьте его на сайте.'),
  row(insert,btn('Скопировать вопрос',()=>post('webCopy'))),
- node('b','','2. Сохраните ответ в этой карточке'),node('small','','Выделите ответ слева. Выделенный текст войдёт в историю и контекст следующего запроса.'),
- row(btn('Добавить выделенный ответ',()=>post('webSelection'),'primary')),manual);
+ node('b','','2. Сохраните ответ в этой карточке'),node('small','','Дождитесь конца ответа и нажмите «Добавить последний ответ». Можно выделить часть ответа слева и добавить только её.'),
+ row(btn('Добавить последний ответ',()=>post('webLast'),'primary'),btn('Добавить выделенное',()=>post('webSelection'))),manual);
  el.append(panel);body.scrollTop=body.scrollHeight
 }
 
@@ -1237,6 +1269,8 @@ function receive(x){
   }else notice(x.text)
  }
  else if(x.event==='notice')notice(x.text);
+ else if(x.event==='conflicts')conflicts(x.items);
+ else if(x.event==='trash')trashList(x.items);
  else if(x.event==='replies'){S.replies=x.items;if(key)details();notice('Готовые сообщения сохранены')}
  else if(x.event==='dictation'){
   dictState=x.state==='done'?null:x;

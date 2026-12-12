@@ -21,6 +21,8 @@ class Fixture:
     detach=desk.Desk.detach
     synced=desk.Desk.synced
     changed=desk.Desk.changed
+    trash_items=desk.Desk.trash_items
+    restore=desk.Desk.restore
 
 
 class Removal(unittest.TestCase):
@@ -46,6 +48,28 @@ class Removal(unittest.TestCase):
         d.settings.update(project=self.pid,selected=self.a)
         self.base=sources.snapshot(d.settings["projects"],d.cards)
         d.changed(d.cards)
+
+    def test_trash_restores_a_copy_once(self):
+        d=self.d
+        d.update=Mock()
+        d.cards[self.a]["events"]=[dict(engine="Codex",answer="Ответ")]
+        d.changed([self.a])
+        name=d.settings["projects"][self.pid]
+        d.remove_entry(dict(action="removeProject",pid=self.pid))
+        self.assertNotIn(self.a,d.cards)
+        items=d.trash_items()
+        self.assertEqual({i["key"] for i in items},{self.a,self.b})
+        self.assertEqual(next(i for i in items if i["key"]==self.a)["answers"],1)
+        d.restore(self.a)
+        new=[k for k in d.cards if k not in (self.a,self.b)]
+        self.assertEqual(len(new),1)
+        c=d.cards[new[0]]
+        self.assertEqual(c["events"][0]["answer"],"Ответ")
+        self.assertEqual(d.settings["projects"][c["project"]],name)
+        self.assertNotIn("p"+sources.pid(c["project"]),d.removed)
+        self.assertEqual({i["key"] for i in d.trash_items()},{self.b})
+        with self.assertRaises(ValueError):d.restore(self.a)
+        with self.assertRaises(ValueError):d.restore("card-../x")
 
     def test_cancel_and_protection(self):
         d=self.d

@@ -2,6 +2,10 @@
 
 ## Task Center updates · December 2026
 
+- Ubuntu website chats: «Добавить последний ответ» saves the latest finished ChatGPT or Claude reply without manual selection.
+- Send the last five exchanges of an Ubuntu card to the Mac in the existing shared answer field. Show both values of a field edited on two machines and let the owner keep the Ubuntu one.
+- Save results as Word (.docx) from «Сохранить…» and «Сохранить версию…».
+- «Корзина» on Ubuntu lists removed tasks that are still on disk and returns a copy to the board.
 - Ubuntu OpenCode preview: remember read-only consent per project, show an estimate of Anthropic calls from past receipts of the same project, and refer oversized source excerpts by file and lines instead of failing the 6,000-byte limit.
 - Continue an accepted OpenCode change in the same card with «Следующий шаг в этой карточке». Each step still needs its own confirmation.
 - Ubuntu: choose a card mode by goal (Answer, Document, Code, Website) with the full list under «Другие режимы». «По лимитам» starts with the last known limits instead of asking to retry.
