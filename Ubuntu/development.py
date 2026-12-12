@@ -1,4 +1,5 @@
 """Read-only lookups and local card edits for development. Execution stays in Job Manager."""
+import os
 import re
 import json
 from pathlib import Path
@@ -226,11 +227,17 @@ def remote(m,card=None):
         from sources import pid
         uid=m["card"]
         if not re.fullmatch("[a-f0-9]{32}",uid):raise ValueError("Неверная карточка.")
-        desk=Path.home()/".local/share/acc-ru/desk"
+        # Same data folder as board.HOME, without importing GTK over SSH.
+        desk=Path(os.environ.get("XDG_DATA_HOME",Path.home()/".local/share"))/"acc-ru"/"desk"
         file=desk/("card-"+uid+".json")
         if file.is_symlink() or not file.is_file():return dict(revisions=[])
-        removed=json.loads((desk/"settings.json").read_text()).get("removed",[])
-        c=json.loads(file.read_text())
+        try:
+            removed=json.loads((desk/"settings.json").read_text()).get("removed",[])
+            c=json.loads(file.read_text())
+        except (OSError,ValueError,AttributeError):
+            raise ValueError("Не удалось прочитать карточку на Ubuntu.") from None
+        if not isinstance(c,dict) or not isinstance(c.get("project"),str) or not isinstance(removed,list):
+            raise ValueError("Не удалось прочитать карточку на Ubuntu.")
         if "c"+uid in removed or "p"+pid(c["project"]) in removed:return dict(revisions=[])
         return dict(revisions=revisions(c,project))
     if op in ("review","continue","images","artifacts"):

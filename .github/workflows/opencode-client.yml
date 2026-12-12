@@ -7,6 +7,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Install GTK and WebKit bindings for the desk tests
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1
       - name: Check card approvals, receipts and session history
         working-directory: Ubuntu
         run: |
@@ -14,4 +18,4 @@ jobs:
           node --check development.js
           node --check ../Android/src/ubuntu/assets/ubuntu.js
           bash -n install.sh
-          python3 -B -m unittest test_opencode test_card_transfer test_sessions test_pages test_material test_model_catalog test_development
+          python3 -B -m unittest test_opencode test_card_transfer test_sessions test_pages test_material test_model_catalog test_development test_mobile test_sources test_chat_continuation test_desk_removal test_limits
