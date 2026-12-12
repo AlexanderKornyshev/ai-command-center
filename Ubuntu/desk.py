@@ -4,7 +4,7 @@ from http.client import HTTPException
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 import sources
-import material, pages
+import material, pages, development
 from urllib.parse import urlsplit
 from gi.repository import Gio
 import base64
@@ -112,13 +112,14 @@ def continuation_parts(card):
 def compose(c,text,refs):
     files=c.get("materials",[])
     raw=text
-    user_text=material.prompt(text,files)
+    user_text=development.plan_text(c)+material.prompt(text,files)
     text=pages.prompt(user_text,refs)
     parts = continuation_parts(c)
     topic="Тема карточки (данные): "+c["title"]+"\nИсходная переписка или описание задачи не приложены автоматически.\n" if c.get("link") else ""
     # A title the owner typed is part of the task; one derived from the message is not repeated.
     if not topic and c.get("title") and c["title"] not in (c.get("original") or c.get("text") or "")+"\n"+text:
         topic="Тема карточки: "+c["title"]+"\n"
+    original_size=sum(len((l+b+"\n").encode()) for l,b,_ in parts)
     shorten(parts, len((topic+"Новое поручение:\n"+text).encode()),
             6000 if c["mode"]=="opencode" else 180000)
     context="".join(label+body+"\n" for label,body,_ in parts)+("Новое поручение:\n" if parts else "")
@@ -126,6 +127,8 @@ def compose(c,text,refs):
         context=topic+context
     if len((context+text).encode())>180000:raise ValueError("Текст вместе с контекстом превышает 180 КБ. Сократите его или начните новую задачу.")
     request=dict(raw=raw,user_text=user_text,text=text,refs=refs)
+    omitted=original_size-sum(len((l+b+"\n").encode()) for l,b,_ in parts)
+    if omitted:request["omitted"]=omitted
     return request,context+text
 
 def date():
@@ -194,6 +197,8 @@ class Desk(Gtk.ApplicationWindow):
         migrate()
         self.settings=json.loads((DATA/"settings.json").read_text())
         self.removed=set(self.settings.get("removed",[]))
+        if sources.add_development_projects(self.settings["projects"],oc.project_registry(),self.removed):
+            put("settings",self.settings)
         self.cards={}
         for p in sorted(DATA.glob("card-*.json")):
             c=json.loads(p.read_text())
@@ -217,7 +222,7 @@ class Desk(Gtk.ApplicationWindow):
         self.sites=chats.Sites(self,HOME)
         self.add(self.sites.root)
         src=(HERE/"desk.html").read_text()
-        for tag,f in [("@@CSS","desk.css"),("@@JS","desk.js")]:
+        for tag,f in [("@@CSS","desk.css"),("@@JS","desk.js"),("@@DEVELOPMENT","development.js")]:
             src=src.replace(tag,(HERE/f).read_text())
         self.view.load_html(src,None)
         GLib.idle_add(self.phone.restore)
@@ -447,7 +452,8 @@ class Desk(Gtk.ApplicationWindow):
             for k,name in [(DEV,"development"),(EDIT,"marketing")]:
                 images[k]="data:image/jpeg;base64,"+base64.b64encode((HERE.parent/"Resources/Portraits"/(name+".jpg")).read_bytes()).decode()
             self.send("init",settings=self.settings,cards=self.cards,images=images,defaults=DEFAULTS,
-                      roles=ROLES,modes=MODES,ocProjects=oc.projects(),examples=EXAMPLES,busy=self.locked(),
+                      roles=ROLES,modes=MODES,ocProjects=oc.projects(),projectLabels=self.cfg.get("project_labels",{}),
+                      examples=EXAMPLES,busy=self.locked(),
                       codexModels=codex_models(),claudeModels=claude_models(),replies=self.replies(),dictation=dictation.available())
             self.refresh()
             self.sync()
@@ -511,6 +517,11 @@ class Desk(Gtk.ApplicationWindow):
             return
         k=m["key"]
         c=self.cards[k]
+        if action=="development":
+            try:development.dispatch(self,k,m,GLib)
+            except (ValueError,KeyError,TypeError,OSError) as exc:
+                self.send("development",key=k,request=m["request"],error=str(exc) if type(exc)==ValueError else "Действие недоступно.")
+            return
         if self.sites.pending:
             pk,field,prompt,request,draft=self.sites.pending
             if action=="webClose":self.sites.close();return
@@ -654,6 +665,8 @@ class Desk(Gtk.ApplicationWindow):
             files=c.get("materials",[])
             f=next((f for f in files if f["id"]==m["id"]),None)
             if not f:return
+            if f.get("source") and action!="removeMaterial":
+                raise ValueError("Для другого фрагмента заново выберите строки через @.")
             if action=="folder":
                 p=Path(f["path"])
                 if not p.is_file():raise ValueError("Файл перемещён или недоступен. Выберите его заново.")
@@ -694,6 +707,8 @@ class Desk(Gtk.ApplicationWindow):
         files=c.get("materials",[])
         if any(f["pending"] and (not f["text"].strip() or f["partial"]) for f in files):
             if not self.confirm("Есть файлы без текста или с выдержкой. ИИ получит только доступный текст. Продолжить?"):return
+        if c.get("originJob") or c.get("workPlan") or any(f.get("source") and f.get("pending") for f in files):
+            development.binding(c,development.target(self.settings,c),c["mode"]=="opencode" and c.get("ocWrite"),c.get("ocAfter",""))
         request,prompt=compose(c,text,m.get("pages",[]))
         if c["mode"]=="opencode":
             if k in self.reading_files:raise ValueError("Дождитесь добавления файлов.")
@@ -728,7 +743,7 @@ class Desk(Gtk.ApplicationWindow):
             Window.run(task,job)
         task.future=self.pool.submit(work)
 
-    def record(self,c,raw,user_text,text,refs):
+    def record(self,c,raw,user_text,text,refs,omitted=0):
         files=c.get("materials",[])
         if c["events"] or c.get("started"):
             c.setdefault("original",c["text"])

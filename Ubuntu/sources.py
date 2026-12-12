@@ -12,6 +12,18 @@ def valid(link):
 def ident(text):
     return uuid.uuid5(uuid.NAMESPACE_URL,text).hex
 
+def add_development_projects(projects,registry,removed):
+    """Share IDs with issue imports and Mac sync. Respect renames and deletions."""
+    names={name.casefold() for name in projects.values()}
+    added=0
+    for name in sorted(registry,key=str.casefold):
+        key=ident("https://github.com/"+registry[name]["repo"])
+        if key in projects or "p"+key in removed or name.casefold() in names:continue
+        projects[key]=name
+        names.add(name.casefold())
+        added+=1
+    return added
+
 def attach(rows,projects,cards,date,removed=()):
     changed=set()
     for item in rows:

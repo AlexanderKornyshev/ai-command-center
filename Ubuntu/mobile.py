@@ -17,6 +17,7 @@ from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import opencode_jobs as oc
+import development as dev
 from local import DEFAULTS, DEV
 
 PORT=47861
@@ -87,6 +88,8 @@ def detail(d,k,c):
         budget-=size
         chosen.append(msg)
     draft=bool(c.get("draft","").strip()) or any(f.get("pending") for f in c.get("materials",[]))
+    data.update(workPlan=c.get("workPlan"),after=c.get("originJob",""),development=True,
+                revisions=dev.revisions(c))
     data.update(messages=chosen[::-1],queued=[],approvals=[],mode="OpenCode",model=c.get("ocModel",""),
                 engine="Ubuntu",access="",proof=progress(c),status=c["status"],canStart=not draft and k not in d.protected(),
                 defaultProject=c.get("ocProject") or d.settings["projects"].get(c["project"],""),
@@ -118,30 +121,63 @@ class PhoneAPI:
             if k in d.cards or "c"+uid.hex in d.removed:
                 if k in visible and visible[k].get("phoneRequest")==str(uid):return {"id":k}
                 raise ValueError("Этот номер уже занят.")
-            d.cards[k]=dict(project=pid,title=title,text="",draft="",stage="inbox",area=area,roles=DEFAULTS[area],
-                            mode="opencode",events=[],date=dt.datetime.now().isoformat(" ",timespec="seconds"),
-                            status="Черновик с Android",phoneRequest=str(uid))
+            now=dt.datetime.now().isoformat(" ",timespec="seconds")
+            if body.get("fromCard"):
+                if body["fromCard"] not in visible or type(body.get("write")) is not bool:
+                    raise ValueError("Проверьте исходную карточку и режим продолжения.")
+                p=dev.receipt(visible[body["fromCard"]],body["job"])
+                if (d.settings["projects"][pid]!=p["project"] or p["commit"]!=body["commit"] or
+                        (body["write"] and p["verdict"]!="ACCEPT")):
+                    raise ValueError("Проверьте проект и исходную версию.")
+                d.cards[k]=dev.continuation(p,pid,body["write"] is True,now)
+                d.cards[k].update(draft="",phoneRequest=str(uid))
+            else:
+                d.cards[k]=dict(project=pid,title=title,text="",draft="",stage="inbox",area=area,roles=DEFAULTS[area],
+                                mode="opencode",events=[],date=now,status="Черновик с Android",phoneRequest=str(uid))
             d.update(k)
             return {"id":k}
-        match=re.fullmatch(r"/api/cards/(card-[a-zA-Z0-9_-]+)(?:/(preview|start))?",path)
+        match=re.fullmatch(r"/api/cards/(card-[a-zA-Z0-9_-]+)(?:/(preview|start|development|plan))?",path)
         if not match or match[1] not in visible:raise ValueError("Задача не найдена или убрана с доски.")
         k,action=match.groups()
         c=visible[k]
         if method=="GET" and not action:return detail(d,k,c)
         if method!="POST" or not action:raise ValueError("Команда недоступна с телефона.")
+        if action=="development":
+            # Snapshot on GTK. Slow, read-only work runs on the authenticated TLS handler.
+            snapshot=dict(events=list(c["events"]),turns=list(c.get("turns",[])))
+            return lambda:dev.remote(body,snapshot)
         if k in d.protected():raise ValueError("Задача занята. Дождитесь окончания работы.")
         if c.get("draft","").strip() or any(f.get("pending") for f in c.get("materials",[])):
             raise ValueError("На Ubuntu есть неотправленный черновик или вложение. Сначала завершите его на компьютере.")
+        if action=="plan":
+            if body.get("previous")!=c.get("workPlan"):raise ValueError("План изменён на Ubuntu. Откройте его заново.")
+            text=body["text"].strip()
+            if len(text.encode())>4500:raise ValueError("Сократите план до 4 500 байт.")
+            s=body.get("scope")
+            if s is not None:
+                if not isinstance(s,dict) or body["project"] not in oc.projects():
+                    raise ValueError("Выберите проект Ubuntu.")
+                dest=oc.destination(body["project"])
+                if s!=dict(project=body["project"],repo=dest["repo"],base=dest["base"],sha=s["sha"],after=c.get("originJob","")):
+                    raise ValueError("Версия плана изменилась.")
+                dev.remote_binding(body["project"],True,s["after"],s)
+            if text:c["workPlan"]=dict(text=text,scope=s)
+            else:c.pop("workPlan",None)
+            d.update(k)
+            return dict(card=detail(d,k,c))
         if action=="preview":
+            after=c.get("originJob","") if body["write"] else ""
+            pinned=dev.binding(c,body["project"],body["write"],after)
+            dev.remote_binding(body["project"],body["write"],after,body.get("source"),pinned)
             text=body["text"].strip()
             if not text or type(body["write"]) is not bool:raise ValueError("Введите поручение и выберите режим.")
             request,prompt=self.compose(dict(c,mode="opencode"),text,[])
-            job=oc.envelope(body["project"],prompt,"",body["write"],body["model"],d.oc.models,selected=body.get("reviewer",""),catalog=d.oc.catalog)
+            job=oc.envelope(body["project"],prompt,"",body["write"],body["model"],d.oc.models,after,selected=body.get("reviewer",""),catalog=d.oc.catalog)
             dest=oc.destination(body["project"]) if body["write"] else None
             qa=job["parameters"].get("opencode_reviewer") or d.oc.models[body["model"]]
-            self.pending=(time.monotonic()+300,(k,oc.stamp(c),request,job,dest,qa,d.oc.specialists))
+            self.pending=(time.monotonic()+300,(k,oc.stamp(c),request,job,dest,qa,d.oc.specialists),body.get("source"))
             return dict(token=job["idempotency_key"],task=prompt,model=body["model"],qa=qa,project=body["project"],
-                        repo=dest["repo"] if dest else "",base=dest["base"] if dest else "",specialists=d.oc.specialists)
+                        repo=dest["repo"] if dest else "",base=("ACCEPT "+after if after else dest["base"]) if dest else "",specialists=d.oc.specialists)
         if not self.pending or self.pending[0]<time.monotonic() or body.get("paid") is not True:
             raise ValueError("Откройте предпросмотр и подтвердите возможные расходы.")
         prepared=self.pending[1]
@@ -149,8 +185,9 @@ class PhoneAPI:
             raise ValueError("Предпросмотр устарел.")
         if self.compose(dict(c,mode="opencode"),prepared[2]["raw"],[])[1]!=prepared[3]["parameters"]["codex_task"]:
             raise ValueError("Изменился контекст. Проверьте задание заново.")
+        source=self.pending[2]
         self.pending=None
-        d.oc.begin(k,prepared,body["token"],body.get("publish"),body.get("jev",False),mobile=True)
+        d.oc.begin(k,prepared,body["token"],body.get("publish"),body.get("jev",False),mobile=True,source=source)
         return dict(card=detail(d,k,c))
 
 def qr_pixels(text):
@@ -295,7 +332,16 @@ class PhoneAccess:
             except Exception:answer.set_result((503,{"error":"Проверьте состояние задачи на Ubuntu."}))
             return False
         self.glib.idle_add(run)
-        try:return answer.result(timeout=12)
+        try:
+            status,result=answer.result(timeout=12)
+            if callable(result):
+                try:result=result()
+                except ValueError as ex:status,result=409,{"error":str(ex)[:250]}
+                except (KeyError,AttributeError,TypeError):status,result=400,{"error":"Некорректный запрос."}
+                if server not in self.servers:raise PermissionError()
+                if not hmac.compare_digest(hashlib.sha256(auth.encode()).hexdigest(),self.config.get("digest","")):
+                    raise PermissionError()
+            return status,result
         except TimeoutError:
             answer.cancel()
             raise

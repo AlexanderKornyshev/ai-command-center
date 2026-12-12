@@ -10,7 +10,6 @@ import time
 import tomllib
 import uuid
 
-PROJECTS=("remotion-news","newsroom-combine","mac-ubuntu-system","dev-task-bridge","dev-mcp")
 LABEL="OpenCode"
 WRITE_MODEL="gpt-6.1-terra"  # Manager requires a local OpenCode SDK worker and bound review.
 STATES={"waiting_confirmation":"Нужно подтверждение","waiting":"В очереди Job Manager",
@@ -48,11 +47,26 @@ def reviewer(model,write,routes,selected="",catalog=None):
         raise ValueError("Выбранная модель недоступна для этого режима OpenCode. Обновите список моделей.")
     return routes[model]
 
-def projects():
+def project_registry():
+    """Use only registered GitHub worktrees. Local operations folders have no repo."""
     try:
         cfg=tomllib.loads((Path.home()/".config/dev-mcp/projects.toml").read_text())
-        return [k for k in PROJECTS if k in cfg.get("projects",{})]
-    except (OSError,ValueError):return []
+    except (OSError,ValueError):return {}
+    entries=cfg.get("projects")
+    if not isinstance(entries,dict):return {}
+    registered={}
+    for name,item in entries.items():
+        if not isinstance(item,dict) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",name):continue
+        repo,root,base=(item.get(field) for field in ("repo","path","default_branch"))
+        if not isinstance(repo,str) or not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*",repo):continue
+        if not isinstance(base,str) or not base.strip() or not isinstance(root,str) or not Path(root).is_absolute():continue
+        try:
+            if (Path(root)/".git").exists():registered[name]=item
+        except (OSError,ValueError):continue
+    return registered
+
+def projects():
+    return sorted(project_registry(),key=str.casefold)
 
 class HTTPError(ValueError):
     def __init__(self,status):
@@ -84,10 +98,8 @@ def local_node(d):
 
 def destination(project):
     try:
-        cfg=tomllib.loads((Path.home()/".config/dev-mcp/projects.toml").read_text())["projects"][project]
+        cfg=project_registry()[project]
         repo=cfg["repo"]
-        if project not in PROJECTS or not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*",repo):
-            raise ValueError()
         root=str(Path(cfg["path"]).resolve(strict=True))
         allowed={prefix+repo+suffix for prefix in ("https://github.com/","git@github.com:","ssh://git@github.com/") for suffix in ("",".git")}
         for opts in ([],["--push"]):
@@ -244,11 +256,15 @@ def cause(j):
     return (CAUSES.get(key) or CAUSES.get(code) or (diag or code or "причина не указана"))[:160]
 
 def stamp(c):
-    return json.dumps([c.get(f) for f in ("mode","area","project","title","ocProject","ocWrite","ocModel","ocReviewer","ocAfter","draft","materials","archive","started")],sort_keys=True)
+    return json.dumps([c.get(f) for f in ("mode","area","project","title","ocProject","ocWrite","ocModel","ocReviewer","ocAfter","draft","materials","workPlan","archive","started")],sort_keys=True)
 
 def transfer(o,action):
     b=o["body"]
     def checked_node():
+        if o.get("binding"):
+            from development import scope
+            if scope(b["parameters"]["codex_project"],b.get("opencode_after",""))!=o["binding"]:
+                raise ValueError("Основа правок изменилась. Обновите план и фрагменты проекта.")
         summary=api()
         model=b["parameters"]["codex_model"]
         if b.get("opencode_after") and summary.get("opencode_chains") is not True:
@@ -302,7 +318,7 @@ class Jobs:
         self.due.pop(k,None)
         qa=b["parameters"].get("opencode_reviewer") or self.models[b["parameters"]["codex_model"]]
         self.preview=(k,stamp(c),request,b,dest,qa,self.specialists)
-        self.d.send("ocPreview",key=k,token=b["idempotency_key"],p=b["parameters"],dest=dest,qa=qa,specialists=self.specialists,after=b.get("opencode_after",""))
+        self.d.send("ocPreview",key=k,token=b["idempotency_key"],p=b["parameters"],dest=dest,qa=qa,specialists=self.specialists,after=b.get("opencode_after",""),omitted=request.get("omitted",0))
 
     def accept(self,k,token,publish=None,jev=False):
         c=self.d.cards[k]
@@ -311,7 +327,7 @@ class Jobs:
         self.preview=None
         self.begin(k,(pk,expected,request,b,dest,qa,supported),token,publish,jev)
 
-    def begin(self,k,prepared,token,publish,jev,mobile=False):
+    def begin(self,k,prepared,token,publish,jev,mobile=False,source=None):
         pk,expected,request,b,dest,qa,supported=prepared
         c=self.d.cards[k]
         if pk!=k or stamp(c)!=expected or token!=b["idempotency_key"] or k in self.d.busy or c.get("oc"):
@@ -319,11 +335,14 @@ class Jobs:
         if writing(b) and (not dest or publish!=dest["repo"]):
             raise ValueError("Разрешите публикацию отдельной ветки для этого задания.")
         requested=jev_opt_in(supported and self.specialists,jev)
+        from development import binding,remote_binding
+        pinned=binding(c,b["parameters"]["codex_project"],writing(b),b.get("opencode_after",""))
+        pinned=remote_binding(b["parameters"]["codex_project"],writing(b),b.get("opencode_after",""),source,pinned)
         if mobile:
             c.update(mode="opencode",ocProject=b["parameters"]["codex_project"],ocModel=b["parameters"]["codex_model"],
-                     ocReviewer=b["parameters"].get("opencode_reviewer",""),ocWrite=writing(b),ocAfter="",draft=request["raw"])
+                     ocReviewer=b["parameters"].get("opencode_reviewer",""),ocWrite=writing(b),ocAfter=b.get("opencode_after",""),draft=request["raw"])
         self.due.pop(k,None)
-        c["oc"]=dict(jev_requested=requested,body=b,dest=dest,qa=qa,request=request,state="preparing",since=time.time())
+        c["oc"]=dict(jev_requested=requested,body=b,dest=dest,qa=qa,request=request,binding=pinned,state="preparing",since=time.time())
         c.update(status="OpenCode · проверка Ubuntu",stage="ready")
         self.d.update(k)
         self.act(k,"prepare")
@@ -394,6 +413,7 @@ class Jobs:
         if write:
             c["ocWrite"]=False
             c["ocAfter"]=""
+            if proof:c.pop("originJob",None)
             meta.update(repo=o["dest"]["repo"],branch=branch(meta["key"]))
         if proof:
             meta.update(proof)
@@ -428,6 +448,9 @@ class Jobs:
 def card_request(q):
     """Native Mac card via existing owner SSH. No service, job storage or retries."""
     action=q["action"]
+    if action=="development":
+        from development import remote
+        return remote(q)
     if action not in ("models","preview","start","confirm","observe","cancel"):
         raise ValueError("Неизвестное действие карточки.")
     summary=api()
@@ -437,16 +460,17 @@ def card_request(q):
     specialists=summary.get("opencode_specialists") is True
     chains=summary.get("opencode_chains") is True
     if action=="models":
+        available=projects()
         entries=summary["jobs"] if chains else []
         used={j["idempotency_key"] for j in entries}
         steps=[]
         for j in reversed(entries):
             if (j.get("targets")==[node] and j["idempotency_key"].startswith("acc-write-") and
                 "acc-write-after-"+j["job_id"] not in used and j["state"] not in ("failed","cancelled") and
-                j.get("parameters",{}).get("codex_project") in PROJECTS):
+                j.get("parameters",{}).get("codex_project") in available):
                 steps.append(dict(id=j["job_id"],project=j["parameters"]["codex_project"],
                                   created=j["created_at"][:16].replace("T"," ")+" UTC"))
-        return dict(projects=projects(),models=routes,catalog=catalog,specialists=specialists,chains=chains,steps=steps)
+        return dict(projects=available,models=routes,catalog=catalog,specialists=specialists,chains=chains,steps=steps)
     def public(dest):
         return dict(repo=dest["repo"],base=dest["base"]) if dest else None
     if action=="preview":
@@ -457,7 +481,9 @@ def card_request(q):
             raise ValueError("Режим задания недоступен.")
         b=envelope(q["project"],q["task"],node,q["write"],q["model"],routes,after,q.get("reviewer",""),catalog)
         dest=destination(q["project"]) if writing(b) else None
-        return dict(body=b,dest=public(dest),qa=b["parameters"].get("opencode_reviewer") or routes[q["model"]],specialists=specialists,after=after)
+        from development import remote_binding
+        pinned=remote_binding(q["project"],q["write"],after,q.get("source"))
+        return dict(body=b,dest=public(dest),qa=b["parameters"].get("opencode_reviewer") or routes[q["model"]],specialists=specialists,after=after,binding=pinned)
     preview=q["preview"]
     b=preview["body"]
     p=b["parameters"]
@@ -478,6 +504,11 @@ def card_request(q):
         jev_opt_in(specialists and preview["specialists"],o["jev_requested"])
         if write:
             dest=destination(project)
+            if preview.get("binding") is not None:
+                from development import scope
+                if preview["binding"]!=scope(project,after):
+                    raise ValueError("Изменился исходный коммит. Обновите план и файлы.")
+                o["binding"]=preview["binding"]
             if public(dest)!=preview["dest"] or q.get("publish")!=dest["repo"]:
                 raise ValueError("Нет согласия на публикацию в этом репозитории.")
             o["dest"]=dest
@@ -516,6 +547,9 @@ def card_request(q):
 if __name__=="__main__":
     import sys
     if sys.argv[1:]!=["--card"]:sys.exit(2)
+    # -I omits the script directory. Import only siblings of this installed entry point.
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    sys.modules["opencode_jobs"]=sys.modules[__name__]
     try:
         request=sys.stdin.buffer.read(65537)
         if len(request)>65536:raise ValueError("Слишком большой запрос.")

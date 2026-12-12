@@ -1,8 +1,49 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import opencode_jobs as oc
 
 class Contract(unittest.TestCase):
+    def test_registry_shared_with_card_and_checkout_guard(self):
+        home=Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(Path,'home',return_value=home))
+        (home/'.git').mkdir()
+        cfg=home/'.config/dev-mcp/projects.toml'
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text(f"""
+[projects.extra]
+path="{home}"
+repo="user/extra"
+default_branch="feature/desktop"
+[projects.local]
+path="{home}"
+[projects.invalid]
+path="{home}"
+repo="user/../extra"
+default_branch="main"
+[projects.missing]
+path="{home}/missing"
+repo="user/missing"
+default_branch="main"
+""")
+        self.assertEqual(oc.projects(),['extra'])
+        job=dict(targets=['ubuntu'],idempotency_key='acc-write-example',state='completed',
+                 parameters=dict(codex_project='extra'),job_id='1'*32,created_at='2026-01-01T00:00:00Z')
+        with patch.object(oc,'api',return_value=dict(opencode_chains=True,jobs=[job])),patch.object(oc,'local_node',return_value='ubuntu'):
+            data=oc.card_request(dict(action='models'))
+            self.assertEqual(data['projects'],['extra'])
+            self.assertEqual(data['steps'][0]['project'],'extra')
+            origin='https://github.com/user/extra.git'
+            q=dict(action='preview',task='test',project='extra',write=True,model=oc.WRITE_MODEL)
+            with patch.object(oc.subprocess,'check_output',return_value=origin):
+                self.assertEqual(oc.card_request(q)['dest'],dict(repo='user/extra',base='feature/desktop'))
+            with patch.object(oc.subprocess,'check_output',side_effect=[origin,'https://github.com/user/other.git']):
+                with self.assertRaises(ValueError):oc.card_request(q)
+            cfg.write_text('broken =')
+            self.assertEqual(oc.projects(),[])
+            with self.assertRaises(ValueError):oc.card_request(q)
+
     @patch.object(oc,'projects',return_value=['dev-mcp'])
     def test_request(self,_):
         b=oc.envelope("dev-mcp","я"*3000,"local")

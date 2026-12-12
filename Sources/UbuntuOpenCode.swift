@@ -18,6 +18,7 @@ struct UbuntuPreview: Decodable {
     let qa: String
     let specialists: Bool
     let after: String?
+    let binding: UbuntuScope?
     var params: Parameters { body.parameters }
     var write: Bool { !params.codex_read_only }
 }
@@ -96,12 +97,12 @@ private struct UbuntuModels: Decodable {
 }
 
 // Only a visible desktop card observes the controller. No wake-up path calls start or confirm.
-@MainActor private enum UbuntuCalls {
+@MainActor enum UbuntuCalls {
     static var busy = Set<UUID>()
 
     static func load(_ request: [String:Any]) async throws -> Data {
         let data = try JSONSerialization.data(withJSONObject:request)
-        let response = try await UbuntuTransport.request(data)
+        let response = try await UbuntuTransport.request(data,development:request["action"] as? String == "development")
         if let object = try JSONSerialization.jsonObject(with:response) as? [String:Any],
            let error = object["error"] as? String, !error.isEmpty, object["missing"] as? Bool != true {
             throw BuroError(error)
@@ -161,7 +162,8 @@ private struct UbuntuModels: Decodable {
             let summary: String
             if let proof = job.proof {
                 summary = answer + "\n\n" + proof.title
-                if c.draft.trim == text { c.draft = "" }
+                if c.draft.trim == text { c.draft = ""; c.ubuntuSource = nil }
+                if job.preview?.write == true { c.ubuntuParent = nil }
             } else {
                 summary = "OpenCode · " + job.title + " · " + (job.reason ?? "")
                     + (p?.write == true ? "\nПроверьте ветку перед повторным запуском." : "")
@@ -285,6 +287,7 @@ struct UbuntuCardPanel: View {
     @ViewState private var issue = ""
     @ViewState private var consent: UbuntuConsent?
     @ViewState private var cancelJob: UbuntuJob?
+    @ViewState private var development = false
 
     private var reviewers: [String] {
         guard let catalog = settings?.catalog, catalog.engineers.contains(model) else { return [] }
@@ -301,7 +304,7 @@ struct UbuntuCardPanel: View {
     private var localBusy: Bool {
         agents.scheduled(card.id) || card.stage == .awaitingAnswer || store.draftImports[card.id] != nil
     }
-    private var chatRequest: CardChatRequest { CardChatRequest(card:card,message:draft,limit:6000) }
+    private var chatRequest: CardChatRequest { card.ubuntuRequest(draft) }
     private var canPreview: Bool {
         !localBusy && !draft.trim.isEmpty && chatRequest.text.utf8.count <= 6000 && models.contains(model) && selectedQA != nil
             && settings?.projects.contains(project) == true && (predecessor.isEmpty || ubuntuHex(predecessor,32))
@@ -319,7 +322,10 @@ struct UbuntuCardPanel: View {
             let data = try await UbuntuCalls.load(["action":"models"])
             let found = try JSONDecoder().decode(UbuntuModels.self,from:data)
             settings = found
-            if !found.projects.contains(project) { project = found.projects.contains(projectName) ? projectName : "" }
+            if !found.projects.contains(project) {
+                let initial = card.ubuntuProject ?? card.ubuntuPlan?.scope?.project ?? card.ubuntuSource?.project ?? projectName
+                project = found.projects.contains(initial) ? initial : ""
+            }
             resetModel()
         } catch { settings = nil; issue = error.localizedDescription }
     }
@@ -331,6 +337,8 @@ struct UbuntuCardPanel: View {
             let message = draft.trim
             let packet = chatRequest.text
             var request: [String:Any] = ["action":"preview","model":model,"project":project,"task":packet,"write":write]
+            let source = try card.ubuntuBinding(project,write,predecessor)
+            if let source { request["source"] = source.json }
             if !reviewer.isEmpty { request["reviewer"] = reviewer }
             if !predecessor.isEmpty { request["after"] = predecessor }
             let data = try await UbuntuCalls.load(request)
@@ -338,6 +346,7 @@ struct UbuntuCardPanel: View {
             guard let p = job.preview, p.params.codex_project == project, p.params.codex_model == model,
                   p.qa == selectedQA, (p.params.opencode_reviewer ?? "") == reviewer, p.params.codex_task == packet, chatRequest.text == packet, draft.trim == message,
                   p.write == write, write == (p.dest != nil), (p.after ?? "") == predecessor,
+                  p.binding == (write ? source : nil),
                   (p.body.opencode_after ?? "") == predecessor else {
                 throw BuroError("Параметры задания изменились. Обновите список и проверьте запрос заново.")
             }
@@ -356,7 +365,9 @@ struct UbuntuCardPanel: View {
             job = pending
         } else {
             guard !localBusy, current.ubuntuJob == nil, current.draft.trim == job.originalMessage,
-                  CardChatRequest(card:current,message:current.draft,limit:6000).text == p.params.codex_task,
+                  current.ubuntuRequest(current.draft).text == p.params.codex_task,
+                  current.ubuntuPlan == card.ubuntuPlan, current.ubuntuSource == card.ubuntuSource,
+                  p.params.codex_project == project, p.write == write, (p.after ?? "") == predecessor,
                   current.project == card.project, current.stage != .awaitingAnswer else {
                 issue = "Карточка изменилась. Проверьте задание заново."
                 return
@@ -382,6 +393,10 @@ struct UbuntuCardPanel: View {
                 history
             }.padding(14).frame(maxWidth:.infinity,alignment:.leading)
         }.frame(maxWidth:.infinity,maxHeight:.infinity).background(Color.panel,in:RoundedRectangle(cornerRadius:11))
+        .sheet(isPresented:$development) {
+            UbuntuDevelopment(store:store,card:card,project:project,after:predecessor,draft:$draft)
+                .id(card.id)
+        }
         .sheet(item:$consent) { choice in
             if let p = choice.job.preview {
                 UbuntuConsentView(preview:p,accept:{ jev in Task { await send(choice,jev:jev) } }).id(choice.id)
@@ -438,12 +453,14 @@ struct UbuntuCardPanel: View {
                     }
                 }
                 Button("Обновить") { Task { await refresh() } }
+                Button(card.ubuntuPlan?.scope == nil ? "Разработка" : "Разработка · план ✓") { development = true }
+                    .disabled(project.isEmpty || localBusy)
                 if loading { ProgressView().controlSize(.small) }
             }
             Picker("Доступ",selection:$write) {
                 Text("Только чтение").tag(false)
                 Text("Правки в отдельной ветке").tag(true)
-            }.onChange(of:write) { _,_ in after = ""; resetModel() }
+            }.onChange(of:write) { _,active in after = active ? (card.ubuntuParent ?? "") : ""; resetModel() }
             Picker("Исполнитель",selection:$model) {
                 if models.isEmpty { Text("Нет доступных моделей").tag("") }
                 ForEach(models,id:\.self) { Text($0).tag($0) }
@@ -473,6 +490,10 @@ struct UbuntuCardPanel: View {
             Text(chatRequest.hasContext ? "К поручению добавлены материалы из этого чата. Проверьте полный текст перед запуском." : "Введите поручение. Полный текст появится перед запуском.")
                 .font(.callout).foregroundStyle(.secondary)
             TextEditor(text:$draft).frame(height:140).overlay(RoundedRectangle(cornerRadius:8).stroke(Color.hairline))
+                .onChange(of:draft) { _,text in
+                    if text.isEmpty && card.ubuntuSource != nil { store.edit(card.id) { $0.ubuntuSource = nil } }
+                    if text == "@", !project.isEmpty, !localBusy { draft = ""; development = true }
+                }
             HStack {
                 Text("\(chatRequest.text.utf8.count) из 6 000 байт" + (chatRequest.shortened ? " · история сокращена" : "")).font(.caption)
                 Spacer()

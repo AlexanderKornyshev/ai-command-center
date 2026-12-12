@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.7.30",
+    "build": "53",
+    "publishedOn": "2026-12-12",
+    "changes": [
+      "Review commits and CI, compare screenshots, attach source lines and approve an OpenCode plan through Ubuntu. Prepare a continuation in a new card."
+    ]
+  },
+  {
     "version": "0.7.29",
     "build": "52",
     "publishedOn": "2026-12-02",

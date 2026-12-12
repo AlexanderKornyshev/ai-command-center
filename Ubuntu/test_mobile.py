@@ -127,3 +127,55 @@ class Phone(unittest.TestCase):
         a.revoke()
         self.assertFalse(a.path.exists())
         self.assertFalse(a.servers)
+
+    def test_plan_pins_prompt_and_cannot_overwrite_a_newer_plan(self):
+        dest=dict(repo="owner/repo",base="main",root="/registered")
+        source=dict(project="dev-mcp",repo=dest["repo"],base="main",sha="a"*40,after="")
+        plan=dict(text="Обновить список команд",project="dev-mcp")
+        write=dict(self.params,write=True,model=oc.WRITE_MODEL)
+        with patch.object(oc,"destination",return_value=dest):
+            draft=self.request("POST",self.path+"/plan",plan)["card"]["workPlan"]
+            with self.assertRaises(ValueError):self.request("POST",self.path+"/preview",write)
+            approved=dict(plan,scope=source,previous=draft)
+            self.request("POST",self.path+"/plan",approved)
+            with self.assertRaises(ValueError):self.request("POST",self.path+"/plan",approved)
+            with self.assertRaises(ValueError):self.request("POST",self.path+"/preview",dict(write,source=dict(source,sha="b"*40)))
+            preview=self.request("POST",self.path+"/preview",dict(write,source=source))
+            self.assertIn(plan["text"],preview["task"])
+            self.assertIn(source["sha"],preview["task"])
+            self.d.oc.act.assert_not_called()
+            self.request("POST",self.path+"/start",dict(paid=True,token=preview["token"],publish=dest["repo"]))
+            self.assertEqual(self.c["oc"]["binding"],source)
+            self.d.oc.act.assert_called_once_with(self.k,"prepare")
+
+    def test_phone_history_and_continuation_draft_are_scoped_to_receipt(self):
+        key="acc-write-"+"2"*32
+        proof=dict(project="dev-mcp",id="1"*32,key=key,repo="owner/repo",state="completed",
+                   commit="a"*40,tree="b"*40,branch=oc.branch(key),verdict="REPAIR")
+        self.c["events"]=[dict(ocProof=proof)]
+        row=self.request("GET",self.path,{})["revisions"][0]
+        self.assertEqual(row["job"],proof["id"])
+        post=dict(self.create,requestID=str(uuid.uuid4()),fromCard=self.k,job=row["job"],write=True,commit=proof["commit"])
+        with patch.object(oc,"destination",return_value=dict(repo=proof["repo"])):
+            for bad in (post,dict(post,write="true"),dict(post,write=False,commit="c"*40),dict(post,fromCard="card-other")):
+                with self.assertRaises(ValueError):self.request("POST","/api/cards",bad)
+            proof["verdict"]="ACCEPT"
+            result=self.request("POST","/api/cards",post)
+            self.assertEqual(self.request("POST","/api/cards",post),result)
+            next_card=self.d.cards[result["id"]]
+            self.assertEqual(next_card["originJob"],proof["id"])
+            self.assertNotIn("oc",next_card)
+            self.d.oc.act.assert_not_called()
+
+    def test_read_only_request_loses_access_on_revocation(self):
+        server=object()
+        auth="Bearer test"
+        self.access.servers=[server]
+        self.access.config["digest"]=hashlib.sha256(auth.encode()).hexdigest()
+        def operation(*args):
+            self.access.config.clear()
+            return dict(text="not shared")
+        try:
+            with patch.object(mobile.dev,"remote",side_effect=operation),self.assertRaises(PermissionError):
+                self.access.call(server,"POST",self.path+"/development",auth,{})
+        finally:self.access.servers=[]
