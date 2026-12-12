@@ -95,6 +95,31 @@ class Phone(unittest.TestCase):
                 else:send()
         self.d.oc.act.assert_called_once_with(self.k,"prepare")
 
+    def test_alerts_are_read_only_visible_changes_without_card_content(self):
+        def alerts():
+            return self.request("GET","/api/alerts",{})["alerts"]
+        self.assertEqual(alerts(),{})
+        self.c.update(stage="review",status="Готово",started=1,events=[dict(answer="private")])
+        self.d.cards["card-archived"]=dict(self.c,archive=True)
+        self.d.cards["card-other"]=dict(self.c,project="not-shared")
+        first=alerts()
+        self.assertEqual(list(first),[self.k])
+        self.assertRegex(first[self.k],r"^review-[0-9a-f]{32}$")
+        self.c.update(title="changed",date="changed")
+        self.assertEqual(alerts(),first)
+        self.c.update(started=2)
+        self.assertNotEqual(alerts(),first)
+        self.c.update(status="Ошибка: private")
+        self.assertTrue(alerts()[self.k].startswith("stopped-"))
+        self.c.update(status="Не удалось проверить",ocFailures=[dict(reason="Не удалось проверить",key="private")])
+        self.assertTrue(alerts()[self.k].startswith("stopped-"))
+        self.c.update(stage="ready",oc=dict(state="waiting_confirmation",id="private"))
+        self.assertRegex(alerts()[self.k],r"^confirm-[0-9a-f]{32}$")
+        self.c["oc"]["state"]="running"
+        self.assertEqual(alerts(),{})
+        with self.assertRaises(ValueError):self.request("POST","/api/alerts",{})
+        self.d.oc.act.assert_not_called()
+
     def test_tls_local_pair_and_revoke(self):
         a=self.access
         a.root.mkdir()
@@ -117,6 +142,7 @@ class Phone(unittest.TestCase):
                 self.assertEqual(result.getheader("Connection"),"close")
                 return result.status,json.loads(result.read())
         self.assertEqual(request("/api/board")[0],401)
+        self.assertEqual(request("/api/alerts")[0],401)
         self.assertEqual(request("/api/pair",code="invalid")[0],401)
         status,result=request("/api/pair",code="x"*64)
         self.assertEqual(status,200)
@@ -124,6 +150,8 @@ class Phone(unittest.TestCase):
         self.assertNotIn(token,a.path.read_text())
         self.assertEqual(request("/api/pair",code="x"*64)[0],401)
         self.assertEqual(request("/api/board","Bearer "+token)[0],200)
+        self.assertEqual(request("/api/alerts","Bearer wrong")[0],401)
+        self.assertEqual(request("/api/alerts","Bearer "+token),(200,dict(alerts={})))
         a.revoke()
         self.assertFalse(a.path.exists())
         self.assertFalse(a.servers)

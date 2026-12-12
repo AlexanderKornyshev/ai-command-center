@@ -2,6 +2,8 @@
 
 ## Task Center updates · December 2026
 
+- Android Ubuntu 0.8.4 (build 30) adds optional background notifications for reviews, stopped tasks and OpenCode confirmations. Tapping opens the card. Checks use the existing paired HTTPS connection and a read-only event snapshot without task content.
+
 - Ubuntu statistics: period (7, 30, 90 days, all time) and all-projects filters, OpenCode call totals, and automatic archiving of «Готово» cards after a chosen number of days, as on the Mac.
 - «Задания OpenCode» on Ubuntu lists every receipt and failure kept on the desk, searchable by job ID, project, commit or title.
 - «Как начать» opens a short in-app guide to goals, verdicts, notifications and the trash.

@@ -7,6 +7,7 @@ window.UbuntuPhone = (() => {
         'release-auditor':'Аудит выпуска'};
     const stages = {running:'Работает',completed:'Готово',interrupted:'Прервано',unknown:'Нет данных',
         failed:'Ошибка',cancelled:'Отменено',waiting:'В очереди',assigned:'Назначено',waiting_confirmation:'Ждёт подтверждения'};
+    let alertTarget="";
     let port, paired=false, config, lastOptions, lastProof, loading=false, previewing=false;
     const node=id=>document.getElementById(id);
     function call(kind,values={}) {
@@ -30,7 +31,7 @@ window.UbuntuPhone = (() => {
         config=value;paired=value.paired;
         clearTimeout(state.poll);state.generation=(state.generation||0)+1;
         if (!paired) {
-            state.card=null;state.board=null;state.cardID='';drafts.clear();sourceScopes.clear();
+            alertTarget="";state.card=null;state.board=null;state.cardID='';drafts.clear();sourceScopes.clear();
             node('thread').replaceChildren();node('stages').replaceChildren();
             node('input').value='';node('report').replaceChildren();
             node('phone-modal').close();screen('pairing');return;
@@ -38,6 +39,7 @@ window.UbuntuPhone = (() => {
         screen('board');
         node('network').textContent=config.options[config.selected]+' ▾';
         link('Подключение…',false);
+        checkNotification();
         restartPoll();
     }
     window.addEventListener('message',async event=>{
@@ -46,6 +48,7 @@ window.UbuntuPhone = (() => {
         port.onmessage=event=>{
             const {id,value}=JSON.parse(event.data);
             if (id==='pair') {connection(value);return}
+            if (id==='notification') {checkNotification();return}
             const done=pending.get(id);pending.delete(id);if(done)done(value);
         };
         node('remote-scan').disabled=false;
@@ -84,11 +87,45 @@ window.UbuntuPhone = (() => {
         };
         dlg.showModal();
     }
+    function openAlert(){
+        if(!alertTarget || !paired || !state.board)return;
+        const id=alertTarget;alertTarget='';
+        const dialog=node('phone-modal');
+        if(dialog.open)dialog.close();
+        if(state.cardID===id && !node('card').hidden){refresh();return}
+        openCard(id);
+    }
+    async function checkNotification(){
+        if(!paired)return;
+        try{
+            const info=await call('notifications');
+            if(paired && /^card-[A-Za-z0-9_-]+$/.test(info.card||'')){
+                alertTarget=info.card;openAlert();
+            }
+        }catch(e){ /* Board access remains independent of notifications. */ }
+    }
     function network(){
         modal('Подключение к Ubuntu','<p class="note">Выберите сеть, доступную на обоих устройствах.</p>'+
             config.options.map((x,i)=>'<button class="wide ghost route" data-index="'+i+'">'+(i===config.selected?'✓ ':'')+escaped(x)+'</button>').join('')+
+            '<label><input id="card-alerts" type="checkbox" disabled> Фоновые уведомления о задачах</label>'+
+            '<p class="note">Готово к проверке, остановка или подтверждение OpenCode. Опрос раз в 3 минуты или реже, если Android экономит заряд.</p>'+
+            '<p class="note" id="alerts-status"></p>'+
             '<p class="note">Для полного отзыва доступа откройте «Доступ с телефона» на Ubuntu.</p>',
             'Забыть привязку',async()=>connection(await call('forget')));
+        const toggle=node('card-alerts'),note=node('alerts-status');
+        async function settings(change={}){
+            toggle.disabled=true;
+            try{
+                const info=await call('notifications',change);
+                toggle.checked=info.enabled;
+                note.textContent=info.upgrade?'Для уведомлений обновите Центр задач на Ubuntu.':
+                    change.enabled && !info.enabled?'Разрешите уведомления в настройках Android и включите ещё раз.':
+                    info.enabled && !info.ready?'Ждём первую проверку. Старая история не вызовет уведомлений.':'';
+                toggle.disabled=false;
+            }catch(e){note.textContent='Не удалось прочитать настройку. Откройте меню заново.'}
+        }
+        toggle.onchange=()=>settings({enabled:toggle.checked});
+        settings();
         for (const b of document.querySelectorAll('.route')) b.onclick=async()=>{
             const status=await call('switch',{selected:Number(b.dataset.index)});
             node('phone-modal').close();connection(status);
@@ -153,6 +190,7 @@ window.UbuntuPhone = (() => {
         screen('pairing');
     }
     function board(data) {
+        if(alertTarget)queueMicrotask(openAlert);
         node('create-phone').disabled=!state.project;
         const monitor=node('monitor');
         const live=data.cards.filter(c=>c.running);
@@ -451,5 +489,5 @@ window.UbuntuPhone = (() => {
         } catch(error){if(state.cardID===id)showIssue(error.message)}
         finally{previewing=false;if(state.cardID===id)modeLabel()}
     }
-    return {init,api:request,online:()=>paired,open,board,card,preview,offline,connected};
+    return {init,api:request,online:()=>paired && document.visibilityState==='visible',open,board,card,preview,offline,connected};
 })();

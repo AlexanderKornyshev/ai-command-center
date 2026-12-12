@@ -4,6 +4,10 @@ from gi.repository import Gio, GLib
 ACTION="open-card"
 
 
+def stopped(status):
+    return any(w in (status or "") for w in ("Ошибка","Остановлено","Прервано","Отменено","не принят","Отклонено","Нет подтверждения","Нет подтверждённой"))
+
+
 def message(prev, now, title):
     """prev and now are (stage, status). Returns (headline, body) or None. Pure, for tests."""
     if not prev or prev==now:
@@ -13,7 +17,7 @@ def message(prev, now, title):
     if "Нужно подтверждение" in (status or "") and "Нужно подтверждение" not in (prev[1] or ""):
         return "Нужно ваше подтверждение",name+" · "+status
     if stage=="review" and prev[0]!="review":
-        failed=any(w in (status or "") for w in ("Ошибка","Остановлено","Прервано","Отменено","не принят","Отклонено","Нет подтверждения"))
+        failed=stopped(status)
         return ("Задача остановилась" if failed else "Готово к проверке"),name+" · "+(status or "")
     return None
 

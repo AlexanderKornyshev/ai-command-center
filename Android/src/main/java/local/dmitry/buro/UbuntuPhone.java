@@ -10,6 +10,7 @@ import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -34,19 +35,24 @@ final class UbuntuPhone {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final SharedPreferences prefs;
     private final Reply reply;
+    private final Runnable resetAlerts;
     private static final String KEY = "acc-ubuntu-v1";
     private static final String NO_LINK = "Связь с Ubuntu прервана. Проверьте сеть и состояние карточки.";
     private JSONObject saved;
     private OkHttpClient client;
     private int selected;
 
-    UbuntuPhone(Context context, Reply reply) {
+    static SharedPreferences connection(Context context) {
+        return context.getSharedPreferences(KEY,Context.MODE_PRIVATE);
+    }
+    UbuntuPhone(Context context, Reply reply, Runnable resetAlerts) {
+        this.resetAlerts=resetAlerts;
         this.reply=reply;
-        prefs=context.getSharedPreferences(KEY,Context.MODE_PRIVATE);
+        prefs=connection(context);
     }
     void close() { worker.shutdownNow(); }
 
-    private SecretKey key() throws Exception {
+    private static SecretKey key() throws Exception {
         KeyStore keys=KeyStore.getInstance("AndroidKeyStore");
         keys.load(null);
         if (keys.containsAlias(KEY)) return (SecretKey)keys.getKey(KEY,null);
@@ -62,11 +68,19 @@ final class UbuntuPhone {
         if (!prefs.edit().putString("iv",Base64.encodeToString(cipher.getIV(),Base64.NO_WRAP))
                 .putString("connection",encrypted).commit()) throw new java.io.IOException();
     }
+    private static JSONObject decrypt(Map<String,?> encoded) throws Exception {
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,Base64.decode((String)encoded.get("iv"),Base64.NO_WRAP)));
+        return new JSONObject(new String(cipher.doFinal(Base64.decode((String)encoded.get("connection"),Base64.NO_WRAP)),UTF_8));
+    }
+    static JSONObject alerts(Map<String,?> encrypted) throws Exception {
+        JSONObject config=decrypt(encrypted);
+        String host=config.getJSONArray("hosts").getString(config.getInt("selected"));
+        return request(trusted(config.getString("pin")),host,config.getString("token"),"/alerts",null);
+    }
     private void load() throws Exception {
         if (saved!=null || !prefs.contains("connection")) return;
-        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,Base64.decode(prefs.getString("iv",""),Base64.NO_WRAP)));
-        JSONObject config=new JSONObject(new String(cipher.doFinal(Base64.decode(prefs.getString("connection",""),Base64.NO_WRAP)),UTF_8));
+        JSONObject config=decrypt(prefs.getAll());
         client=trusted(config.getString("pin"));
         saved=config;
         selected=config.optInt("selected",0);
@@ -148,6 +162,7 @@ final class UbuntuPhone {
                 String token=result.getJSONObject("data").getString("token");
                 if (!token.matches("[0-9a-f]{64}")) throw new IllegalArgumentException();
                 JSONObject cfg=new JSONObject().put("token",token).put("hosts",hosts).put("pin",pin).put("selected",index);
+                resetAlerts.run();
                 save(cfg);
                 client=http; saved=cfg; selected=index;
                 reply.post("pair",status());
@@ -160,6 +175,7 @@ final class UbuntuPhone {
             try {
                 String kind=message.getString("kind");
                 if (kind.equals("forget")) {
+                    resetAlerts.run();
                     prefs.edit().clear().commit(); saved=null; client=null;
                     reply.post(id,status()); return;
                 }
