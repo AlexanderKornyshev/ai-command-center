@@ -2,6 +2,8 @@
 
 ## Task Center updates · December 2026
 
+- Ubuntu OpenCode preview: remember read-only consent per project, show an estimate of Anthropic calls from past receipts of the same project, and refer oversized source excerpts by file and lines instead of failing the 6,000-byte limit.
+- Continue an accepted OpenCode change in the same card with «Следующий шаг в этой карточке». Each step still needs its own confirmation.
 - Ubuntu: choose a card mode by goal (Answer, Document, Code, Website) with the full list under «Другие режимы». «По лимитам» starts with the last known limits instead of asking to retry.
 - Ubuntu: open a PR for a reviewed OpenCode branch with «Создать PR». The existing PR is reused, a moved branch is refused, nothing is merged.
 - Ubuntu: desktop notifications when a card is ready for review, stopped, or needs confirmation while the window is in the background. A click opens the card.

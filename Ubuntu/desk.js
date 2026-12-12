@@ -102,15 +102,24 @@ function ocPreview(x){
  const publish=node('input');publish.type='checkbox';publish.id='ocPublish';
  const l=node('label','stat');l.append(consent,node('span','','Разрешаю один запуск с возможной оплатой API, включая Anthropic. Сумма заранее неизвестна.'));
  const jev=node('input');jev.type='checkbox';jev.id='ocJev';
+ const trusted=S.settings.ocTrust||[],project=x.p.codex_project;
+ if(!write&&trusted.includes(project))consent.checked=true;
+ const remember=node('input');remember.type='checkbox';remember.checked=trusted.includes(project);
  const allowed=()=>consent.checked&&(!write||publish.checked);
  const launch=btn(write?'Запустить с публикацией':'Запустить один раз',()=>{
   if(!allowed()||launch.disabled)return;
+  if(!write&&remember.checked!==trusted.includes(project)){
+   S.settings.ocTrust=remember.checked?[...trusted,project]:trusted.filter(v=>v!==project);post('prefs',{ocTrust:S.settings.ocTrust})
+  }
   launch.disabled=true;d.close();post(x.resume?'ocConfirm':'ocStart',{key:x.key,token:x.token,publish:write?x.dest.repo:null,jev:jev.checked})
- },'primary');launch.disabled=true;consent.onchange=publish.onchange=()=>launch.disabled=!allowed();
+ },'primary');launch.disabled=!allowed();consent.onchange=publish.onchange=()=>launch.disabled=!allowed();
  d.append(node('b','accent',x.p.codex_project+' · Ubuntu · '+x.p.codex_model+' · ревью '+(x.qa||'claude-sonnet-5-5')),
  node('p','',write?'Команда изучит проект, изменит файлы в отдельной копии и проверит правки.'+(x.after?'':' За основу берётся ветка '+x.dest.base+' на GitHub, без локальных правок.'):'Команда изучит проект и проверит ответ. Файлы не изменятся.'),
  node('small','','Весь запрос · '+format(new TextEncoder().encode(x.p.codex_task).length)+' из 6 000 байт'),pre);
  if(x.omitted)d.append(node('p','amber','История сокращена на '+format(x.omitted)+' байт. Проверьте текст выше.'));
+ if(x.referred)d.append(node('p','amber','Фрагменты исходников не поместились и переданы ссылкой на файл и строки: '+x.referred+'. Команда прочитает их в репозитории.'));
+ const est=ocEstimate(project,write);
+ d.append(node('small','muted',est?'Оценка по прошлым заданиям ('+est.n+') в '+project+': обычно '+est.median+' вызовов Anthropic, максимум '+est.max+'. Точную сумму смотрите у провайдера.':'Оценки пока нет: в этом проекте ещё не было заданий с данными о вызовах.'));
  if(write){
   const permission=node('label','stat');
   permission.append(publish,node('span','','Разрешаю изменить файлы и автоматически опубликовать новую ветку в github.com/'+x.dest.repo+'. Публикация возможна и при замечаниях проверяющего. Слияния не будет.'));
@@ -127,7 +136,20 @@ function ocPreview(x){
   services.append(btn('Ключ Jev…',()=>post('ocKeys'),'bare accent'));
   d.append(services)
  }
+ if(!write){
+  const keep=node('label','stat');keep.append(remember,node('span','','Для чтения в проекте '+project+' сразу отмечать согласие'));d.append(keep)
+ }
  d.append(l,row(btn('Назад',()=>d.close()),launch))
+}
+// Past Anthropic call counts from receipts on this desk. Display only, never a promise.
+function ocEstimate(project,write){
+ const calls=[];
+ for(const c of Object.values(S.cards))for(const t of [...(c.turns||[]),c])for(const e of t.events||[]){
+  const p=e.ocProof;if(p&&p.project===project&&typeof p.calls==='number'&&!!p.commit===write)calls.push(p.calls)
+ }
+ if(!calls.length)return null;
+ calls.sort((a,b)=>a-b);
+ return {n:calls.length,median:calls[Math.floor(calls.length/2)],max:calls.at(-1)}
 }
 function ocPending(c,foot){
  const o=c.oc,p=o.body.parameters;
@@ -196,6 +218,13 @@ function ocReceipt(parent,p,roles=false){
  }else box.append(node('b','accent','Job Manager подтвердил завершение дочерних сессий · '+p.completed+' из '+p.children));
  box.append(node('p','muted','OpenCode · '+p.project+' · задание '+p.id));
  if(p.model&&p.qa)box.append(node('small','','Назначены '+p.model+' · ревью '+p.qa+' · основные вызовы Anthropic · '+(p.calls??'нет данных')));
+ const latest=card()&&[...(card().events||[])].reverse().find(e=>e.ocProof)?.ocProof;
+ if(!roles&&p.commit&&p.verdict==='ACCEPT'&&S.ocChains&&latest?.id===p.id&&!card().oc&&!card().archive){
+  box.append(row(btn('Следующий шаг в этой карточке',()=>{
+   edit({mode:'opencode',ocWrite:true,ocAfter:p.id,ocProject:p.project});tab=0;details();$('input')?.focus();
+   notice('Напишите следующий шаг. Он начнётся от принятого коммита '+p.commit.slice(0,10)+' после вашего подтверждения.')
+  },'primary')))
+ }
  if(roles)ocSessions(box,p);
  else if(p.sessions?.length||p.jev||p.jev_requested||Object.keys(p.reports||{}).length){
   box.append(row(btn('Открыть роли и отчёты',()=>{

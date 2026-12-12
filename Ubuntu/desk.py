@@ -114,6 +114,11 @@ def compose(c,text,refs):
     files=c.get("materials",[])
     raw=text
     user_text=development.plan_text(c)+material.prompt(text,files)
+    referred=[]
+    if c["mode"]=="opencode" and len(user_text.encode())>6000:
+        # OpenCode can read the repository itself: name the exact lines instead of pasting them.
+        referred=[f["name"] for f in files if f.get("source") and f["pending"]]
+        if referred:user_text=development.plan_text(c)+material.prompt(text,files,refer_sources=True)
     text=pages.prompt(user_text,refs)
     parts = continuation_parts(c)
     topic="Тема карточки (данные): "+c["title"]+"\nИсходная переписка или описание задачи не приложены автоматически.\n" if c.get("link") else ""
@@ -130,6 +135,7 @@ def compose(c,text,refs):
     request=dict(raw=raw,user_text=user_text,text=text,refs=refs)
     omitted=original_size-sum(len((l+b+"\n").encode()) for l,b,_ in parts)
     if omitted:request["omitted"]=omitted
+    if referred:request["referred"]=len(referred)
     return request,context+text
 
 def date():
@@ -515,6 +521,8 @@ class Desk(Gtk.ApplicationWindow):
         if action=="prefs":
             for k in ("selected","project","theme","width"):
                 if k in m:self.settings[k]=m[k]
+            if isinstance(m.get("ocTrust"),list):
+                self.settings["ocTrust"]=[v for v in m["ocTrust"] if isinstance(v,str) and v in oc.projects()][:50]
             put("settings",self.settings)
             return
         if action=="new":
@@ -754,7 +762,7 @@ class Desk(Gtk.ApplicationWindow):
             Window.run(task,job)
         task.future=self.pool.submit(work)
 
-    def record(self,c,raw,user_text,text,refs,omitted=0):
+    def record(self,c,raw,user_text,text,refs,omitted=0,referred=0):
         files=c.get("materials",[])
         if c["events"] or c.get("started"):
             c.setdefault("original",c["text"])

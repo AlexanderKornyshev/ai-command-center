@@ -327,7 +327,7 @@ class Jobs:
         self.due.pop(k,None)
         qa=b["parameters"].get("opencode_reviewer") or self.models[b["parameters"]["codex_model"]]
         self.preview=(k,stamp(c),request,b,dest,qa,self.specialists)
-        self.d.send("ocPreview",key=k,token=b["idempotency_key"],p=b["parameters"],dest=dest,qa=qa,specialists=self.specialists,after=b.get("opencode_after",""),omitted=request.get("omitted",0))
+        self.d.send("ocPreview",key=k,token=b["idempotency_key"],p=b["parameters"],dest=dest,qa=qa,specialists=self.specialists,after=b.get("opencode_after",""),omitted=request.get("omitted",0),referred=request.get("referred",0))
 
     def accept(self,k,token,publish=None,jev=False):
         c=self.d.cards[k]
