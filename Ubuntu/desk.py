@@ -21,6 +21,7 @@ from gi.repository import WebKit2
 from board import Gtk, GLib, Window, HOME, HERE, DEFAULTS, MODES, ROLES, EXAMPLES, DEV, EDIT, RUNNING
 import chats, opencode_jobs as oc
 import dictation
+import notify
 from mobile import PhoneAccess
 from local import CLAUDE_EFFORTS, CODEX_EFFORTS, codex_models, claude_models, claude_choice, refresh_cli_models
 from limits import fetch, choose
@@ -208,6 +209,7 @@ class Desk(Gtk.ApplicationWindow):
                 c.update(stage="review",status="Прервано при закрытии")
                 put(p.stem,c)
             self.cards[p.stem]=c
+        self.stages={k:(c.get("stage"),c.get("status")) for k,c in self.cards.items()}
         self.oc=oc.Jobs(self,GLib)
         self.dictation=dictation.Recorder(self,GLib)
         self.phone=PhoneAccess(self,HOME,compose,GLib)
@@ -328,6 +330,13 @@ class Desk(Gtk.ApplicationWindow):
         return list(self.busy)+[k for k,c in self.cards.items() if c.get("oc")]
 
     def update(self,k,select=False):
+        c=self.cards[k]
+        now=(c.get("stage"),c.get("status"))
+        stages=getattr(self,"stages",None)
+        if stages is not None:
+            try:notify.send(self,k,stages.get(k),now,c.get("title"))
+            except GLib.Error:pass
+            stages[k]=now
         put(k,self.cards[k])
         self.send("card",key=k,card=self.cards[k],busy=self.locked(),select=select)
 
@@ -718,11 +727,13 @@ class Desk(Gtk.ApplicationWindow):
             self.sites.show(k,c["mode"],prompt,request)
             return
         mode=SIMPLE.get(c["mode"],c["mode"])
+        picked="Выбран по лимитам"
         if mode=="auto":
-            if time.time()-self.asof>=300:
-                self.refresh()
-                raise ValueError("Обновляем лимиты. Повторите запуск после обновления.")
-            mode="codex" if choose(self.limits,time.time())=="Codex" else "claude"
+            # Stale limits no longer block the start: use the last known figures, else Codex.
+            if time.time()-self.asof>=300:self.refresh()
+            try:mode="codex" if choose(self.limits,time.time())=="Codex" else "claude"
+            except ValueError:
+                mode="codex";picked="Выбран Codex · лимиты неизвестны"
         engines={"codex":["Codex"],"claude":["Claude Code"]}.get(mode,["Codex","Claude Code"])
         for engine in engines:
             if time.time()-self.asof<300 and any(r["general"] and r["remaining"]==0 and (not r["reset"] or r["reset"]>time.time()) for r in self.limits.get(engine,[])):
@@ -737,7 +748,7 @@ class Desk(Gtk.ApplicationWindow):
         if c["mode"] in SIMPLE:job["roles"]=[]
         if c["mode"]=="auto":
             job["roles"]=[]
-            self.event(k,dict(engine=engines[0],kind="Выбран по лимитам",at=time.time()))
+            self.event(k,dict(engine=engines[0],kind=picked,at=time.time()))
         def work():
             GLib.idle_add(self.started,k)
             Window.run(task,job)
@@ -784,7 +795,14 @@ class Desk(Gtk.ApplicationWindow):
         else:return False
         return True
 
+def open_card(app,k):
+    w=next(iter(app.get_windows()),None)
+    if not w:return
+    w.present()
+    if k in w.cards:w.update(k,True)
+
 def activate(app):
+    notify.install(app,lambda k:open_card(app,k))
     w=next(iter(app.get_windows()),None) or Desk(app)
     w.show_all()
     w.present()

@@ -132,3 +132,12 @@ class WriteContract(unittest.TestCase):
         self.b['targets']=['local']
         for edit in (dict(codex_read_only=True),dict(codex_read_only=None),dict(codex_model="gpt-6-luna"),dict(codex_project="other")):
             with self.assertRaises(ValueError):oc.verify(dict(self.j,parameters=dict(self.j['parameters'],**edit)),self.b)
+
+
+class PlainCauses(unittest.TestCase):
+    def test_no_changes_code_is_explained(self):
+        self.assertIn("не сохранил",oc.cause(dict(result="codex_commit_no_changes")))
+        self.assertIn("не сохранил",oc.cause(dict(diagnostic="cause=codex_commit_no_changes")))
+
+    def test_every_verdict_has_a_next_step(self):
+        self.assertEqual(set(oc.NEXT),set(oc.VERDICTS))

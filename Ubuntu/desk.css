@@ -206,3 +206,8 @@ pre.devDiff{padding:0;overflow:auto;max-height:45vh;tab-size:3;margin:0}
 .devPair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px}
 .devPair select,.devPair img,.devBox img{display:block;width:100%;max-width:100%;margin-bottom:6px}
 .devPair img{cursor:zoom-in}
+
+.goalRow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:2px 0 4px}
+.goalRow button.goal{padding:4px 12px;border-radius:14px}
+.goalHint{display:block;margin:0 0 6px}
+.allModes>summary{cursor:pointer;margin:2px 0 4px;font-size:.92em}

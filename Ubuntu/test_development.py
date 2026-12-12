@@ -106,6 +106,41 @@ class Review(unittest.TestCase):
             self.assertTrue(all(x['src'].startswith('data:image/png;base64,') for x in images))
 
 
+class PullRequest(unittest.TestCase):
+    def test_existing_pr_is_returned_without_a_write(self):
+        pr=dict(head=dict(ref=PROOF["branch"]),number=7,state='open')
+        with patch.object(gh,'api',return_value=[pr]),patch.object(gh.subprocess,'run') as run:
+            self.assertEqual(gh.create_pull(PROOF,'main','T'),dict(number=7,state='open',existed=True))
+            run.assert_not_called()
+
+    def test_moved_branch_or_bad_input_never_posts(self):
+        with patch.object(gh,'api',return_value=[]),patch.object(gh,'head',return_value='f'*40),\
+                patch.object(gh.subprocess,'run') as run:
+            with self.assertRaises(ValueError):gh.create_pull(PROOF,'main','T')
+            with self.assertRaises(ValueError):gh.create_pull(dict(PROOF,branch='main'),'main','T')
+            with self.assertRaises(ValueError):gh.create_pull(PROOF,'--base','T')
+            run.assert_not_called()
+
+    def test_creates_pr_for_reviewed_head_only(self):
+        done=Mock(stdout=b'{"number":9}')
+        with patch.object(gh,'api',return_value=[]),patch.object(gh,'head',return_value=SHA),\
+                patch.object(gh.subprocess,'run',return_value=done) as run:
+            self.assertEqual(gh.create_pull(PROOF,'main','  Новая   памятка '),dict(number=9,state='open',existed=False))
+        args=run.call_args.args[0]
+        self.assertIn('head='+PROOF["branch"],args)
+        self.assertIn('base=main',args)
+        self.assertIn('title=Новая памятка',args)
+        self.assertNotIn('merge',' '.join(args))
+
+    def test_card_action_uses_registered_base(self):
+        c=dict(title='Карточка',events=[dict(ocProof=PROOF)])
+        with patch.object(oc,'destination',return_value=dict(DEST,base='develop')),\
+                patch.object(gh,'create_pull',return_value=dict(number=3,state='open',existed=False)) as create:
+            r=dev.load(c,'sample',dict(op='pull',job=JOB),None)
+        self.assertEqual(r['pr']['number'],3)
+        self.assertEqual(create.call_args.args[1:],('develop','Карточка'))
+
+
 class PlanAndHistory(unittest.TestCase):
     def test_draft_is_not_sent_and_approved_plan_is_scoped(self):
         c=dict(workPlan=dict(text='Сначала тесты'))

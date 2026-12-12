@@ -1,4 +1,5 @@
-"""Read-only, commit-bound GitHub data for the Ubuntu card. No checkout or execution."""
+"""Commit-bound GitHub data for the Ubuntu card. No checkout or execution.
+The only write is create_pull: an explicit, user-pressed request to open a PR for a reviewed branch."""
 import base64
 import io
 import json
@@ -20,6 +21,10 @@ MIB=1024**2
 
 class Unavailable(ValueError):
     pass
+
+
+# Plain-language verdicts. The raw code stays visible next to them for reference.
+VERDICT_TEXT={"ACCEPT":"Принято проверяющим","REPAIR":"Нужна доработка","BLOCK":"Отклонено проверяющим"}
 
 
 def download(repo, path, limit=4*MIB):
@@ -195,6 +200,39 @@ def review(proof):
         pass
     return dict(files=patches,truncated=len(patches)>=100,pr=pr,head=current,
                 ci=checks(repo,sha),sha=sha,repo=repo)
+
+
+def pull_body(proof):
+    return ("Задание OpenCode "+proof["id"]+" · проект "+proof["project"]+"\n"
+            "Проверка: "+VERDICT_TEXT.get(proof["verdict"],proof["verdict"])+" ("+proof["verdict"]+")\n"
+            "Проверенный коммит: "+proof["commit"]+"\n\nPR создан из Центра задач ИИ. Перед слиянием проверьте CI.")
+
+
+def create_pull(proof,base,title):
+    """Open a PR for the reviewed branch, or return the existing one. Never merges."""
+    repo,branch=proof["repo"],proof["branch"]
+    if not REPO.fullmatch(repo) or not re.fullmatch(r"codex-ops/job-[0-9a-f]{64}",branch):
+        raise ValueError("Неверный репозиторий или ветка.")
+    if not isinstance(base,str) or not re.fullmatch(r"[\w./-]{1,200}",base) or base.startswith("-"):
+        raise ValueError("Неверная основная ветка.")
+    prs=api(repo,"pulls?state=all&head="+quote(repo.split("/")[0]+":"+branch,safe=""))
+    match=next((r for r in prs if r["head"]["ref"]==branch),None)
+    if match:
+        return dict(number=int(match["number"]),state="merged" if match.get("merged_at") else match["state"],existed=True)
+    if head(repo,branch)!=proof["commit"]:
+        raise ValueError("Ветка изменилась после проверки. Откройте изменения заново.")
+    title=" ".join(str(title or "").split())[:120] or "Правки OpenCode "+proof["id"][:8]
+    args=["gh","api","--hostname","github.com","--method","POST","repos/"+repo+"/pulls",
+          "-f","head="+branch,"-f","base="+base,"-f","title="+title,"-f","body="+pull_body(proof)]
+    env=dict(environment(),GH_PROMPT_DISABLED="1",GH_NO_UPDATE_NOTIFIER="1")
+    try:
+        out=subprocess.run(args,stdin=subprocess.DEVNULL,capture_output=True,timeout=30,env=env)
+        data=json.loads(out.stdout or b"{}")
+    except (OSError,subprocess.TimeoutExpired,json.JSONDecodeError):
+        data={}
+    if not isinstance(data.get("number"),int):
+        raise Unavailable("GitHub не создал PR. Проверьте права gh на запись в репозиторий.")
+    return dict(number=data["number"],state="open",existed=False)
 
 
 def screenshot_artifacts(repo,sha):

@@ -2,6 +2,10 @@
 
 ## Task Center updates · December 2026
 
+- Ubuntu: choose a card mode by goal (Answer, Document, Code, Website) with the full list under «Другие режимы». «По лимитам» starts with the last known limits instead of asking to retry.
+- Ubuntu: open a PR for a reviewed OpenCode branch with «Создать PR». The existing PR is reused, a moved branch is refused, nothing is merged.
+- Ubuntu: desktop notifications when a card is ready for review, stopped, or needs confirmation while the window is in the background. A click opens the card.
+- Show verdicts in plain Russian with the next step, and explain `codex_commit_no_changes`, HTTP 400 and provider rate limits.
 - Read Ubuntu revision history for the Mac from the XDG data folder and report unreadable cards clearly. Run the phone, sources, chat continuation, removal and limits tests in CI.
 - Document the Android upgrade from build 28, pairing checks and the Russian development menu.
 - Open the Development menu in Mac 0.7.30 (build 53) and Android Ubuntu 0.8.3 (build 29) for source excerpts, versioned plans, GitHub changes, CI screenshots and continuation drafts. Keep job confirmation on the existing Ubuntu controller.

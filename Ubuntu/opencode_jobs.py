@@ -243,13 +243,22 @@ CAUSES={"review_verdict_unavailable":"проверяющий не дал вер�
         "quota_below_floor_or_unknown":"мало лимита или он неизвестен",
         "request_limit":"исчерпан предел вызовов модели",
         "native_child_failed":"роль завершилась с ошибкой","native_child_interrupted":"роль прервана",
-        "native_answer_unavailable":"нет итогового ответа ведущего","native_parent_failed":"ведущий завершился с ошибкой"}
+        "native_answer_unavailable":"нет итогового ответа ведущего","native_parent_failed":"ведущий завершился с ошибкой",
+        "codex_commit_no_changes":"исполнитель не сохранил ни одного изменения. Уточните, какие файлы менять, и проверьте отчёт автора",
+        "http_400":"провайдер отклонил запрос (HTTP 400). Не повторяйте его без изменений",
+        "rate_limit":"исчерпан лимит провайдера. Дождитесь сброса"}
+
+# What the owner should do next, shown with the plain-language verdict.
+NEXT={"ACCEPT":"Что дальше: откройте «Файлы, изменения и проверки», нажмите «Создать PR» и слейте его после зелёного CI.",
+      "REPAIR":"Что дальше: прочитайте отчёт проверяющего и поручите исправления. Ветку пока не сливайте.",
+      "BLOCK":"Что дальше: прочитайте причину в отчёте проверяющего. Ветку не сливайте."}
 
 def cause(j):
     if j.get("result")=="opencode_predecessor_not_accepted":
         return "Предыдущая правка не принята. Этот шаг не запускался."
     # Job Manager reports "error" and "diagnostic"; older builds used failure_code/error_code.
-    code=str(j.get("failure_code") or j.get("error_code") or j.get("error") or "")
+    code=str(j.get("failure_code") or j.get("error_code") or j.get("error") or
+             (j.get("result") if j.get("result") in CAUSES else ""))
     diag=str(j.get("diagnostic") or "")
     found=re.search(r"cause=([a-z_]+)",diag) or re.match(r"([a-z_]+)",diag)
     key=found.group(1) if found else ""
@@ -422,7 +431,7 @@ class Jobs:
             if write:
                 verdict=VERDICTS[meta["verdict"]]
                 c["status"]="OpenCode · "+verdict
-                answer=(verdict+". Правки опубликованы в отдельной ветке. Слияние не выполнялось.\n"
+                answer=(verdict+". Правки опубликованы в отдельной ветке. Слияние не выполнялось.\n"+NEXT[meta["verdict"]]+"\n"
                         "Посмотреть изменённые файлы на GitHub — https://github.com/"+meta["repo"]+"/commit/"+meta["commit"])
             else:answer=j["codex_answer"]
             c["events"].append(dict(engine="OpenCode",kind="Завершено",answer=answer,

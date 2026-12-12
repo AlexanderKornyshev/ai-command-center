@@ -162,7 +162,7 @@ function ocSessions(parent,p,live=false){
   status.append(node('b','',OC_STATE[r.state]),node('small','',r.report?'Отчёт':'Сведения'));
   head.append(node('span','ocNo',String(i+1)),info,status);
   fold.append(head,node('small','ocId','Хеш сессии · '+r.id));
-  if(p.reviewer===r.id)fold.append(node('small','accent','Проверка коммита · '+p.verdict));
+  if(p.reviewer===r.id)fold.append(node('small','accent','Проверка коммита · '+verdictText(p.verdict)));
   fold.append(r.report?node('div','prose',r.report):node('small','','Отдельный отчёт не передан.'));
   list.append(fold)
  });
@@ -177,11 +177,19 @@ function ocSessions(parent,p,live=false){
  if(live&&p.error)box.append(node('small','amber','Обновление приостановлено. Показаны последние известные состояния.'));
  parent.append(box)
 }
+// Plain-language verdicts with the next step. The raw code stays in brackets for reference.
+const VERDICTS={
+ ACCEPT:['Принято проверяющим','Что дальше: нажмите «Создать PR» в разделе «Файлы, изменения и проверки», дождитесь зелёного CI и слейте PR на GitHub.'],
+ REPAIR:['Нужна доработка','Что дальше: откройте отчёт проверяющего (independent-qa) и поручите исправления. Ветку пока не сливайте.'],
+ BLOCK:['Отклонено проверяющим','Что дальше: прочитайте причину в отчёте проверяющего. Ветку не сливайте, поставьте задачу заново.']};
+function verdictText(v){return VERDICTS[v]?VERDICTS[v][0]+' ('+v+')':'Нет вердикта'}
+function verdictHint(v){return VERDICTS[v]?.[1]||'Что дальше: откройте отчёты ролей и проверьте, сохранён ли коммит. Не запускайте копию задания.'}
 function ocReceipt(parent,p,roles=false){
  const box=node('div','stat');box.dataset.receipt=p.id;
  if(p.commit){
   const report=node('details');
-  report.append(node('summary','accent','Проверка коммита '+p.commit.slice(0,10)+' · '+p.verdict),
+  box.append(node('b',p.verdict==='ACCEPT'?'accent':'amber',verdictText(p.verdict)),node('p','',verdictHint(p.verdict)));
+  report.append(node('summary','accent','Подробности проверки · коммит '+p.commit.slice(0,10)),
    prose('Репозиторий — '+p.repo+'\nВетка — '+p.branch+'\nКоммит — '+p.commit+'\nДерево — '+p.tree+'\nХеш сессии проверяющего — '+p.reviewer))
   box.append(report);
   if(!roles)devReview(box,p)
@@ -740,7 +748,7 @@ function content(c){
     if(e.metrics?.input!=null)x.append(node('p','muted','Вход '+format(e.metrics.input)+' · выход '+format(e.metrics.output)));
     if(e.ocProof?.commit){
      const p=e.ocProof;
-     x.append(node('p','',p.project+' · '+p.commit.slice(0,12)+' · '+p.verdict));
+     x.append(node('p','',p.project+' · '+p.commit.slice(0,12)+' · '+verdictText(p.verdict)));
      if(devCanEdit())x.append(btn('Продолжить в новой карточке',()=>devContinue(p),'bare accent'))
     }
     el.append(x)
@@ -858,6 +866,19 @@ function modeControls(c,foot){
   $('input')?.focus()
  };
 
+ // Pick by goal first. The full mode list stays one click away for experienced use.
+ const goals=[['Ответ','auto','Быстрый ответ. Codex или Claude Code выбираются по остатку лимитов.'],
+  ['Документ','peerReview','Новая версия файла: пишет Codex, рецензирует Claude Code.'],
+  ['Код','opencode','Чтение или правка репозитория на Ubuntu через OpenCode.'],
+  ['Сайт','webGPT','Вопрос в ChatGPT на сайте по вашей подписке.']];
+ const goalRow=node('div','goalRow');goalRow.setAttribute('role','group');goalRow.setAttribute('aria-label','Что нужно');
+ goalRow.append(node('span','fieldCaption','Что нужно'));
+ for(const [name,id,hint] of goals){
+  const b=btn(name,()=>choose(id),current===id?'primary goal':'goal');b.title=hint;b.setAttribute('aria-pressed',String(current===id));goalRow.append(b)
+ }
+ foot.append(goalRow);
+ const hint=goals.find(g=>g[1]===current);
+ if(hint)foot.append(node('small','muted goalHint',hint[2]));
  const picker=select({},current,choose,'Режим работы');
  picker.id='replyMode';
  const groups=[
@@ -872,11 +893,16 @@ function modeControls(c,foot){
   picker.append(group)
  }
  picker.value=current;
- const label=node('label','','Режим');label.htmlFor=picker.id;
+ const label=node('label','',hint?'Все режимы':'Режим');label.htmlFor=picker.id;
  // Keep the native dropdown and let the selected mode wrap even on a narrow card.
  const mode=node('span','modeSelect'),caption=node('span','',picker.selectedOptions[0]?.text||'');
  caption.setAttribute('aria-hidden','true');mode.append(caption,picker);
- const config=row(label,mode);config.classList.add('answerControls');foot.append(config);
+ const config=row(label,mode);config.classList.add('answerControls');
+ if(hint&&localStorage.getItem('accAllModes')!=='1'){
+  const more=node('details','allModes'),sum=node('summary','muted','Другие режимы');
+  more.ontoggle=()=>localStorage.setItem('accAllModes',more.open?'1':'0');
+  more.append(sum,config);foot.append(more)
+ }else foot.append(config);
  if(current==='opencode'){
   const access=select({read:'Только чтение',write:'Изменить файлы'},c.ocWrite===true?'write':'read',
    v=>{edit({ocAfter:v==='write'?(c.originJob||''):'',ocWrite:v==='write',ocModel:v==='write'&&c.ocModel==='gpt-6-luna'?'':c.ocModel||''});details()},'Действие OpenCode');
@@ -1008,7 +1034,7 @@ function webPanel(c,el){
 // Live team view. Built only from events the board already receives; nothing is guessed as finished.
 const STATE_TEXT={skipped:'не запускался',waiting:'ожидает',running:'работает',done:'готово',failed:'ошибка',unknown:'нет данных о ходе'};
 function plan(mode,events){
- if(mode==='auto'){const e=events.find(e=>e.kind==='Выбран по лимитам');return e?[[e.engine,'Ответ']]:[]}
+ if(mode==='auto'){const e=events.find(e=>e.kind?.startsWith('Выбран '));return e?[[e.engine,'Ответ']]:[]}
  return ({sequence:[[CL,'Автор'],['Codex','Проверка']],rounds:[[CL,'Автор'],['Codex','Проверка']],
   peerReview:[['Codex','Готовит файл'],[CL,'Рецензия']],parallel:[['Codex','Ответ'],[CL,'Ответ']],simpleBoth:[['Codex','Ответ'],[CL,'Ответ']],
   codex:[['Codex','Ответ']],simpleCodex:[['Codex','Ответ']],claude:[[CL,'Ответ']],simpleClaude:[[CL,'Ответ']]})[mode]||[]
