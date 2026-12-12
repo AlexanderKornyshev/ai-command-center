@@ -174,7 +174,7 @@ function ocReceipt(parent,p,roles=false){
 
 function readingStamp(k){
  const c=S.cards[k];
- return c&&JSON.stringify([c.draft,c.mode,c.ocProject,c.ocWrite,c.ocModel,c.ocAfter,c.codexModel,c.model,c.roles,c.effort,c.materials,c.archive,c.title,c.area,c.project,c.started])
+ return c&&JSON.stringify([c.draft,c.mode,c.ocProject,c.ocWrite,c.ocModel,c.ocReviewer,c.ocAfter,c.codexModel,c.model,c.roles,c.effort,c.materials,c.archive,c.title,c.area,c.project,c.started])
 }
 function submitMessage(k){
  flush();
@@ -215,6 +215,7 @@ function queueTask(k){
 }
 function create(stage='inbox'){
  flush();
+ if(!pid)return newProject();
  const add=area=>post('new',{area,pid,stage});
  if(group)return add(group);
  const d=modal('Выберите направление');
@@ -224,7 +225,7 @@ function create(stage='inbox'){
  }
 }
 function modal(t){
- flush();const d=$('modal');if(d.open)d.close();d.replaceChildren(row(node('h2','grow',t),btn('×',()=>d.close(),'bare','Закрыть')));d.showModal();return d;
+ flush();const d=$('modal');if(d.open)d.close();delete d.dataset.editing;d.replaceChildren(row(node('h2','grow',t),btn('×',()=>d.close(),'bare','Закрыть')));d.showModal();return d;
 }
 function nameBox(t,value,action){
  const d=modal(t),i=node('input');i.type='text';i.value=value;i.maxLength=100;
@@ -248,12 +249,111 @@ function statistics(){
 function navBtn(icon,t,action,selected=false,num=null){
  const el=btn('',action,'nav '+(selected?'selected':''));el.append(node('i','',icon),node('span','grow cut',t));if(num!=null)el.append(node('small','',num));return el;
 }
+function newProject(){nameBox('Новый проект','',name=>post('project',{name}))}
+function renameProject(id){nameBox('Название проекта',S.settings.projects[id],name=>post('project',{pid:id,name}))}
+function removeTask(k){flush();post('delete',{key:k})}
+function renameTask(k){
+ nameBox('Название задачи',title(S.cards[k]),title=>{
+  if(!S.cards[k])return;
+  edit({title},k);draw();if(key===k)details()
+ })
+}
+function taskChoices(k){
+ const c=S.cards[k];
+ const items=[['Открыть задачу',()=>{if(pid!==c.project){pid=c.project;resetFilters()}pick(k)}]];
+ if(c.link)items.push(['Открыть источник',()=>post('origin',{key:k})]);
+ if(S.busy.includes(k))return items;
+ items.push(['Переименовать…',()=>renameTask(k)],
+  [c.star?'Убрать из избранного':'В избранное',()=>{
+   edit({star:!c.star},k);narrow(filter,group);if(key===k)details()
+  }],
+  ['Направление и проект…',()=>{pick(k);more(c)}],
+  [c.archive?'Вернуть на доску':'В архив',()=>{
+   edit({archive:!c.archive},k);narrow(filter,group)
+  }],['Удалить задачу…',()=>removeTask(k),'danger']);
+ return items
+}
+function projectChoices(id){
+ if(!id)return [['Новый проект…',newProject]];
+ return [['Открыть проект',()=>changeProject(id)],
+  ['Новая задача…',()=>{changeProject(id);create()}],
+  ['Переименовать проект…',()=>renameProject(id)],
+  ['Убрать проект из Центра…',()=>{flush();post('removeProject',{pid:id})},'danger']]
+}
+function closeMenu(){$('contextMenu')?.remove()}
+function showMenu(target,x,y,keyboard=false){
+ closeMenu();
+ if(!S)return;
+ const input=target.closest('input[type="text"],input[type="search"],input:not([type]),textarea,[contenteditable="true"]');
+ const picker=target.closest('select');
+ const selected=!!window.getSelection()?.toString().trim()||!!(input&&input.selectionStart!==input.selectionEnd);
+ const task=target.closest('[data-task]'),project=target.closest('[data-project]'),button=target.closest('button');
+ let choices=[];
+ if(input||selected&&!task&&!project){
+  if(input&&!input.contains(document.activeElement))input.focus();
+  const command=(name,cmd)=>[name,()=>post('clipboard',{command:cmd})];
+  if(selected)choices.push(command('Копировать','Copy'));
+  if(input&&!input.readOnly){
+   if(selected)choices.push(command('Вырезать','Cut'));
+   choices.push(command('Вставить','Paste'),command('Отменить ввод','Undo'))
+  }
+  choices.push(command('Выделить всё','SelectAll'))
+ }else if(picker){
+  if(picker.disabled)return;
+  for(const opt of picker.options){
+   if(opt.disabled||opt.hidden)continue;
+   choices.push([(opt.selected?'✓ ':'')+opt.label,()=>{
+    if(opt.selected||!picker.isConnected)return;
+    picker.value=opt.value;picker.dispatchEvent(new Event('change',{bubbles:true}))
+   }])
+  }
+ }else if(task)choices=taskChoices(task.dataset.task);
+ else if(project)choices=projectChoices(project.dataset.project);
+ else if(button&&button.closest('#nav,#teams,#tabs')){
+  choices=[['Открыть «'+(button.querySelector('span.grow,strong')||button).textContent.trim()+'»',()=>button.click()]]
+ }else if(target.closest('#details')&&card()&&!webSession)choices=taskChoices(key);
+ else if(!$('modal').open){
+  if(pid)choices.push(['Новая задача…',()=>create()]);
+  choices.push(['Новый проект…',newProject],['Обновить доску',()=>$('update').click()],['Статистика',statistics])
+ }
+ if(!choices.length)return;
+ const menu=node('div','contextMenu');menu.id='contextMenu';menu.setAttribute('role','menu');
+ menu.onmousedown=e=>e.preventDefault();
+ for(const [label,action,cls] of choices){
+  const b=btn(label,()=>{closeMenu();action()},cls);b.setAttribute('role','menuitem');menu.append(b)
+ }
+ ($('modal').open?$('modal'):document.body).append(menu);
+ menu.style.left=Math.max(6,Math.min(x,innerWidth-menu.offsetWidth-6))+'px';
+ menu.style.top=Math.max(6,Math.min(y,innerHeight-menu.offsetHeight-6))+'px';
+ if(keyboard&&!input)menu.firstChild.focus()
+}
+document.addEventListener('contextmenu',e=>{e.preventDefault();showMenu(e.target,e.clientX,e.clientY)});
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('#contextMenu'))closeMenu()},true);
+document.addEventListener('keydown',e=>{
+ const menu=$('contextMenu');
+ if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){
+  e.preventDefault();const box=e.target.getBoundingClientRect();showMenu(e.target,box.left,box.bottom,true);return
+ }
+ if(!menu)return;
+ if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeMenu()}
+ else if(e.key==='Tab')closeMenu();
+ else if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+  e.preventDefault();
+  const buttons=[...menu.children],i=buttons.indexOf(document.activeElement);
+  buttons[(i+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length].focus()
+ }
+},true);
+window.addEventListener('blur',closeMenu);
+window.addEventListener('resize',closeMenu);
+document.addEventListener('scroll',e=>{if(e.target!==$('contextMenu'))closeMenu()},true);
 function draw(){
+ closeMenu();
  const list=projectCards(),items=list.filter(([,c])=>!c.archive),nav=$('nav');
- $('project').textContent=S.settings.projects[pid];$('project').title='Переименовать проект';
+ $('project').textContent=S.settings.projects[pid]||'Создайте проект';$('project').title=pid?'Переименовать проект':'Новый проект';
+ $('project').dataset.project=pid;$('create').textContent=pid?'＋ Новая задача':'＋ Новый проект';
  $('counts').textContent='Направлений  2     /     Ролей  7     /     Задач  '+items.length;
  $('starred').textContent=star?'★':'☆';$('starred').classList.toggle('on',star);
- const projects=caption('Проекты');projects.append(btn('＋',()=>nameBox('Новый проект','',name=>post('project',{name})),'','Добавить проект'));
+ const projects=caption('Проекты');projects.append(btn('＋',newProject,'','Добавить проект'));
 const now=Object.entries(S.cards).filter(([k])=>S.busy.includes(k));
  nav.replaceChildren(navBtn('▥','Статистика',statistics),navBtn('▤','Архив задач',()=>narrow('archive',null),filter==='archive',list.length-items.length));
  if(now.length){
@@ -261,11 +361,13 @@ const now=Object.entries(S.cards).filter(([k])=>S.busy.includes(k));
   for(const [k,c] of now){
    const all=c.oc?(c.oc.sessions||[]):team(c,true).flatMap(a=>[a,...a.children]);
    const b=navBtn('●',title(c),()=>{flush();pid=c.project;resetFilters();pick(k)},k===key,all.filter(a=>a.state==='running').length+'/'+all.length);
-   b.classList.add('liveNav');b.title=S.settings.projects[c.project]+' · '+c.status;nav.append(b)
+   b.dataset.task=k;b.classList.add('liveNav');b.title=S.settings.projects[c.project]+' · '+c.status;nav.append(b)
   }
  }
  nav.append(projects);
- for(const [id,t] of Object.entries(S.settings.projects))nav.append(navBtn('▱',t,()=>changeProject(id),pid===id));
+ for(const [id,t] of Object.entries(S.settings.projects)){
+  const item=navBtn('▱',t,()=>changeProject(id),pid===id);item.dataset.project=id;nav.append(item)
+ }
  nav.append(navBtn('＋','Добавить чат',addChat),caption('В проекте'),navBtn('⊞','Все задачи',()=>{resetFilters();narrow('all',null)},filter==='all'&&!group,items.length),
   navBtn('◎','На проверке',()=>narrow('review',null),filter==='review',items.filter(([,c])=>c.stage==='review').length),caption('Направления'));
  $('teams').replaceChildren();
@@ -307,6 +409,7 @@ const now=Object.entries(S.cards).filter(([k])=>S.busy.includes(k));
   }
   for(const [k,c] of rows){
    const b=btn('',()=>pick(k),'tile '+style(c.area)+(k===key?' selected':'')+(S.busy.includes(k)?' live':''));
+   b.dataset.task=k;
    b.draggable=!S.busy.includes(k);b.ondragstart=e=>e.dataTransfer.setData('text/plain',k);
    b.append(row(node('span','ref grow',ref(k)),node('span','muted',c.star?'★':'↗')),node('b','',title(c)),row(avatar(c.area),node('span','pill cut',c.area)));
    if(metrics(c))b.append(node('small','',metrics(c)));
@@ -616,22 +719,6 @@ function answerLabel(mode,engine,i){
  const label=mode==='rounds'&&i>1?'Повторная проверка':engine===author(mode)?'Автор':'Проверка';
  return label+' · '+engine
 }
-function showRoles(mode,foot){
- const id=recipient(mode),writer=author(mode);
- if(!['simpleCodex','simpleClaude','simpleBoth','auto'].includes(id))return;
- const box=node('div','replyRoles');
- if(writer){
-  const reviewer=writer===CL?'Codex':CL;
-  for(const [label,name] of [[mode==='peerReview'?'Готовит файл':'Пишет',writer],['Проверяет',reviewer]]){
-   const item=node('span','',label+' — ');item.append(node('b','',name));box.append(item)
-  }
-  if(mode==='rounds')box.append(node('small','','Если есть разногласия, ИИ проверяют ответы по очереди.'))
- }else{
-  const who={simpleCodex:'Отвечает Codex',simpleClaude:'Отвечает Claude Code',simpleBoth:'Оба отвечают независимо',auto:'Ответит один ИИ по лимитам'}[id];
-  box.append(node('b','',who),node('span','','Без проверки вторым ИИ'))
- }
- foot.append(box)
-}
 function agentRoles(c){
  return ['claude','parallel','sequence','peerReview','rounds'].includes(c.mode)?c.roles:[]
 }
@@ -666,7 +753,8 @@ function scenario(mode){
 function ocModels(c,foot){
  const write=c.ocWrite===true, routes=S.ocModels||{};
  const fallback=write?'gpt-6.1-terra':'gpt-6-luna', chosen=c.ocModel||fallback;
- const ids=Object.keys(routes).filter(id=>!write||id!=='gpt-6-luna');
+ const catalog=S.ocCatalog||{engineers:[],reviewers:[]};
+ const ids=[...new Set([...Object.keys(routes),...catalog.engineers])].filter(id=>!write||id!=='gpt-6-luna');
  const priority=Object.keys(S.codexModels||{});
  ids.sort((a,b)=>(priority.includes(a)?priority.indexOf(a):999)-(priority.includes(b)?priority.indexOf(b):999));
  const picker=select(Object.fromEntries(ids.map(id=>[id,S.codexModels?.[id]?.name||id])),chosen,
@@ -676,13 +764,21 @@ function ocModels(c,foot){
   const missing=new Option(S.ocModels?chosen+' · недоступна':'Загрузка моделей…','');
   missing.disabled=true;picker.prepend(missing);picker.value=''
  }
- const label=node('label','fieldCaption','Модель');label.htmlFor=picker.id;
+ const label=node('label','fieldCaption','Исполнитель');label.htmlFor=picker.id;
  const controls=node('div','modelControls'),line=row(label,picker);
- if(picker.value){
-  const qa=routes[chosen].replace(/^claude-(sonnet|opus)-(\d+)-(\d+)$/,(_,name,major,minor)=>
-   'Claude '+name[0].toUpperCase()+name.slice(1)+' '+major+'.'+minor);
-  line.append(node('small','','Ревью · '+qa))
- }else if(S.ocModels)line.append(btn('Обновить',()=>post('models'),'bare accent'));
+ const canChoose=catalog.engineers.includes(chosen)&&catalog.reviewers.length>0;
+ const prior=c.ocReviewer||'';
+ const name=id=>S.claudeModels?.[id]?.name||id;
+ if(canChoose||prior){
+  const options=Object.fromEntries([['',routes[chosen]?'Авто · '+name(routes[chosen]):'Выберите Claude'],
+   ...(canChoose?catalog.reviewers.map(id=>[id,name(id)]):[])]);
+  if(prior&&!Object.hasOwn(options,prior))options[prior]=prior+' · недоступна';
+  const review=select(options,prior,id=>{edit({ocReviewer:id});details()},'Claude для независимого ревью');
+  review.id='ocReviewer';const heading=node('label','fieldCaption','Ревью');heading.htmlFor=review.id;
+  line.append(heading,review);
+ }else if(routes[chosen])line.append(node('small','','Ревью · '+name(routes[chosen])));
+ else if(S.ocModels)line.append(btn('Обновить',()=>post('models'),'bare accent'));
+ picker.dataset.ready=String(Boolean(picker.value&&(prior?canChoose&&catalog.reviewers.includes(prior):routes[chosen])));
  if(S.ocSpecialists)line.append(btn('Ключ Jev…',()=>post('ocKeys'),'bare accent','Сохранить ключ TypeSafe · Jev'));
  controls.append(line);foot.append(controls);
  if(write&&(S.ocChains||c.ocAfter)){
@@ -754,8 +850,15 @@ function modeControls(c,foot){
  const effortTitle=l=>EFFORTS[l]||l;
  if(current!=='simpleCodex'){
   engineRow('Claude Code');
-  field('','replyModel',{'':'Claude Sonnet',sonnet:'Claude Sonnet',opus:'Claude Opus',fable:'Claude Fable',haiku:'Claude Haiku'},c.model||'',model=>edit({model}),'Модель Claude Code');
-  field('Усиление','claudeEffort',Object.fromEntries([['','Авто'],...['low','medium','high','xhigh','max'].map(l=>[l,effortTitle(l)])]),c.claudeEffort||'',claudeEffort=>edit({claudeEffort}),'Усиление Claude Code');
+  const list=S.claudeModels||{},chosen=c.model||'';
+  const info=id=>list[id]||Object.values(list).find(m=>m.alias===(id||'sonnet'));
+  const opts=Object.entries(list).map(([id,m])=>[id,m.name]);
+  if(chosen&&!list[chosen])opts.push([chosen,info(chosen)?.name||chosen+' · недоступна']);
+  field('','replyModel',Object.fromEntries([['','Sonnet · автоматически'],...opts]),chosen,id=>{
+   const efforts=info(id)?.efforts||[];edit({model:id,claudeEffort:efforts.includes(c.claudeEffort)?c.claudeEffort:''});details()
+  },'Модель Claude Code');
+  const efforts=info(chosen)?.efforts||[];
+  field('Усиление','claudeEffort',Object.fromEntries([['','Авто'],...efforts.map(l=>[l,effortTitle(l)])]),efforts.includes(c.claudeEffort)?c.claudeEffort:'',claudeEffort=>edit({claudeEffort}),'Усиление Claude Code');
  }
  if(current!=='simpleClaude'){
   engineRow('Codex');
@@ -771,10 +874,7 @@ function modeControls(c,foot){
   }
  }
  foot.append(models);
- const access=row(row(node('span','fieldCaption','Доступ'),node('span','fixedValue','Только чтение')),row(node('span','fieldCaption','Подтверждения'),node('span','fixedValue','Запросы запрещены')));
- access.classList.add('accessLine');
- access.title='Исполнители доски работают во временной папке без инструментов: файлы проекта не меняются, подтверждать нечего. Правки проекта — режим OpenCode «Изменить файлы».';
- foot.append(access)
+
 }
 const EFFORTS={low:'Низкое',medium:'Среднее',high:'Высокое',xhigh:'Очень высокое',max:'Максимальное'};
 const ANALYZE='Разбери задачу: определи цель, ограничения, риски и что нужно уточнить. Предложи план действий. Ничего не выполняй.';
@@ -816,16 +916,18 @@ function dictateButton(){
  return btn('🎤 Диктовать',()=>{flush();post('dictate',{key})},'','Офлайн-распознавание речи (Vosk). Звук не покидает компьютер. До 5 минут.')
 }
 function more(c){
+ const k=key;
  const d=modal('Настройки задачи');
+ d.dataset.editing=k;
  d.append(node('p','muted','Направление и проект'),row(select({[DEV]:DEV,[EDIT]:EDIT},c.area,area=>{
-  edit({area,roles:S.defaults[area]});d.close();resetFilters();pick(key)},'Направление'),
-  select(S.settings.projects,pid,project=>{edit({project});pid=project;d.close();resetFilters();pick(key)},'Проект')));
- const buttons=row(btn('Переименовать',rename),btn(c.archive?'Вернуть на доску':'В архив',()=>{
-  edit({archive:!c.archive});d.close();narrow(filter,group)
- }),btn('Удалить',()=>{d.close();post('delete')},'danger'));
+  edit({area,roles:S.defaults[area]},k);d.close();resetFilters();pick(k)},'Направление'),
+  select(S.settings.projects,pid,project=>{edit({project},k);pid=project;d.close();resetFilters();pick(k)},'Проект')));
+ const buttons=row(btn('Переименовать',()=>renameTask(k)),btn(c.archive?'Вернуть на доску':'В архив',()=>{
+  edit({archive:!c.archive},k);d.close();narrow(filter,group)
+ }),btn('Удалить задачу…',()=>{d.close();removeTask(k)},'danger'));
  buttons.classList.add('foot');d.append(buttons);
 }
-function rename(){nameBox('Название задачи',title(card()),title=>{edit({title});draw();details()})}
+function rename(){renameTask(key)}
 function draft(t){
  const c=card();c.draft=t;dirty=key;clearTimeout(timer);
  const run=$('runButton');if(run&&run.dataset.analyze)run.textContent=t.trim()?run.dataset.label:'Разобрать задачу';
@@ -921,6 +1023,7 @@ function agentDots(c){
 function details(){
  const el=$('details'),c=card();
  el.replaceChildren();
+ if(!pid){const e=node('div','empty');e.append(node('h2','','Нет проектов'),btn('＋ Новый проект',newProject,'primary'));el.append(e);return}
  if(!c){const e=node('div','empty');e.append(node('h2','','Выберите задачу'),node('p','','Или создайте новую в этом проекте.'),btn('＋ Новая задача',()=>create(),'primary'));el.append(e);return}
  if(webSession){webPanel(c,el);return}
  const live=S.busy.includes(key),area=c.area;
@@ -971,23 +1074,32 @@ function details(){
  run.dataset.analyze=analyze?'1':'';
  input.onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();run.click()}};
  const note=node('small','grow',site?'Отправьте на сайте. Ответ добавьте вручную.':'ИИ получит текст сообщения, источники и контекст беседы.');
- note.title='При повторном запуске передаются исходное задание, последний обмен и новое поручение. При запуске читаются ссылки из сообщения. До пяти источников.';
+ note.title='Следующий исполнитель получает исходное задание, последнюю версию файла при наличии и недавние ответы. При запуске читаются ссылки из сообщения. До пяти источников.';
  if(c.mode==='peerReview')note.textContent='Оригинал сохранится. Результат — во вкладке «Файл».';
  if(c.mode==='auto')note.textContent='По остатку лимитов ответит Codex или Claude Code без дополнительных ролей.';
  const files=node('div');files.id='materials';files.style.cssText='overflow:auto;max-height:10vh';
  const modes=node('div','modelControls');modes.id='modeChoices';foot.append(modes);modeControls(c,modes);
- showRoles(c.mode,foot);
+ if(!site&&!oc){
+  note.textContent='Только чтение. '+note.textContent;
+  note.title+=' Исполнители работают во временной папке. Запросы разрешений запрещены.';
+ }
+ if(c.mode==='rounds')note.textContent+=' Первым отвечает Claude Code, затем Codex проверяет ответ.';
  if(oc){
   const choices={'':'Выберите проект…'};for(const id of S.ocProjects)choices[id]=id;
   const current=c.ocProject??S.settings.projects[c.project];
   const picker=select(choices,S.ocProjects.includes(current)?current:'',id=>{edit({ocProject:id,ocAfter:''});details()},'Проект Dev MCP');
-  picker.id='ocProject';run.disabled=!picker.value||!$('ocModel')?.value;
-  const project=row(node('small','','Проект Ubuntu'),picker);project.classList.add('projectLine');foot.append(project);
+  picker.id='ocProject';run.disabled=!picker.value||$('ocModel')?.dataset.ready!=='true';
+  const project=row(node('small','','Репозиторий Ubuntu'),picker);project.classList.add('projectLine');foot.append(project);
   if(c.ocWrite===true)project.append(node('small','accent','Правки и проверка в отдельной ветке GitHub. Без слияния.'));
   note.textContent='До 6 000 байт с контекстом. Возможна оплата API.';
  }
  foot.classList.add('draftControls');
  shortcuts.classList.add('draftActions');shortcuts.append(row(save,run));
+ if(allTurns(c).some(t=>answers(t).length)){
+  const version=allTurns(c).some(t=>file(t));
+  note.textContent='В запрос войдут исходное поручение, '+(version?'последняя версия файла и ':'')+'ответы из чата. '+note.textContent;
+ }
+ if(oc&&!$('ocProject').value)note.textContent='Выберите репозиторий Ubuntu. '+note.textContent;
  note.className='draftNote';
  foot.append(files,input);if(!site)foot.append(quickReplies());foot.append(shortcuts,note);materials();
  if(tab===0&&c.turns?.length)body.scrollTop=body.scrollHeight;
@@ -997,15 +1109,15 @@ function theme(){document.documentElement.classList.toggle('light',S.settings.th
 function width(n){document.documentElement.style.setProperty('--width',Math.max(32,Math.min(n,52))+'%')}
 function receive(x){
  if(x.event==='init'){
-  S=x;pid=S.settings.project||'home';theme();width(S.settings.width||44);
+  S=x;pid=S.settings.projects[S.settings.project]?S.settings.project:Object.keys(S.settings.projects)[0]||'';theme();width(S.settings.width||44);
   const rows=shown();pick(rows.some(([k])=>k===S.settings.selected)?S.settings.selected:rows[0]?.[0]);renderLimits()
  }else if(x.event==='models'){
-  if(!S||JSON.stringify([S.codexModels,S.ocModels,S.ocSpecialists,S.ocChains])===JSON.stringify([x.codexModels,x.ocModels,x.ocSpecialists,x.ocChains]))return;
-  S.codexModels=x.codexModels;S.ocModels=x.ocModels;S.ocSpecialists=x.ocSpecialists;S.ocChains=x.ocChains;
+  if(!S||JSON.stringify([S.ocCatalog,S.claudeModels,S.codexModels,S.ocModels,S.ocSpecialists,S.ocChains])===JSON.stringify([x.ocCatalog,x.claudeModels,x.codexModels,x.ocModels,x.ocSpecialists,x.ocChains]))return;
+  S.ocCatalog=x.ocCatalog;S.claudeModels=x.claudeModels;S.codexModels=x.codexModels;S.ocModels=x.ocModels;S.ocSpecialists=x.ocSpecialists;S.ocChains=x.ocChains;
   const controls=$('modeChoices');
   if(controls&&card()){
    controls.replaceChildren();modeControls(card(),controls);
-   if($('ocProject'))$('runButton').disabled=!$('ocProject').value||!$('ocModel')?.value
+   if($('ocProject'))$('runButton').disabled=!$('ocProject').value||$('ocModel')?.dataset.ready!=='true'
   }
  }else if(x.event==='limits'){quota=x.limits;asof=x.asof;$('refresh').disabled=false;renderLimits()}
  else if(x.event==='loading'){$('refresh').disabled=true;$('time').textContent='Обновляем…'}
@@ -1048,10 +1160,15 @@ function receive(x){
     if(pos&&$('content'))$('content').scrollTop=pos
    }
   }
- }else if(x.event==='deleted'){delete S.cards[x.key];pick(shown()[0]?.[0])}
+ }
  else if(x.event==='sync'||x.event==='sources')$(x.event).textContent=x.state;
  else if(x.event==='changed'){
   flush();S.settings.projects=x.projects;
+  for(const k of x.detached||[]){
+   if($('modal').open&&$('modal').dataset.editing===k)$('modal').close();
+   delete S.cards[k]
+  }
+  if(!x.projects[pid]){pid=Object.keys(x.projects)[0]||'';resetFilters()}
   for(const [k,c] of Object.entries(x.cards)){
    if(S.cards[k]?.draft!==undefined)c.draft=S.cards[k].draft;
    S.cards[k]=c
@@ -1069,8 +1186,9 @@ function receive(x){
  }
  else if(x.event==='close'){flush();post('closed')}
 }
+$('phone').onclick=()=>{flush();post('phone')};
 $('create').onclick=()=>create();
-$('project').onclick=()=>nameBox('Название проекта',S.settings.projects[pid],name=>post('project',{pid,name}));
+$('project').onclick=()=>pid?renameProject(pid):newProject();
 $('starred').onclick=()=>{star=!star;narrow(filter,group)};
 $('theme').onclick=()=>{prefs({theme:S.settings.theme==='light'?'dark':'light'});theme()};
 $('search').oninput=()=>narrow(filter,group);

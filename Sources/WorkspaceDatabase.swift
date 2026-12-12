@@ -219,6 +219,8 @@ final class WorkspaceDatabase {
             case 1: break
             default: throw BuroError(L("Версия файла рабочего пространства не поддерживается."))
             }
+            // A removal only changes membership in the desk. Keep task payloads and history.
+            try execute("CREATE TABLE IF NOT EXISTS desk_removed (kind TEXT, id TEXT, shared INTEGER NOT NULL, PRIMARY KEY(kind,id))")
         } catch {
             sqlite3_close(connection)
             connection = nil
@@ -243,9 +245,25 @@ final class WorkspaceDatabase {
         }
     }
 
+    private static let visible = """
+        tasks.id NOT IN (SELECT id FROM desk_removed WHERE kind='c') AND
+        tasks.project NOT IN (SELECT id FROM desk_removed WHERE kind='p')
+        """
+
+    func markRemoved(_ id: UUID, project: Bool, shared: Bool) throws {
+        try execute("INSERT OR IGNORE INTO desk_removed(kind,id,shared) VALUES(?,?,?)",
+                    [.text(project ? "p" : "c"),.text(id.uuidString),.integer(shared ? 1 : 0)])
+    }
+
+    func sharedRemovals() throws -> Set<String> {
+        try Set(rows("SELECT kind, id FROM desk_removed WHERE shared=1") {
+            Self.text($0,0) + Self.text($0,1).lowercased().replacingOccurrences(of:"-",with:"")
+        })
+    }
+
     func loadBoard() throws -> Board? {
         guard var board = try rows("SELECT payload FROM configuration WHERE id = 1",[],decodeBoard).first else { return nil }
-        board.cards = try rows("SELECT payload, has_activity FROM tasks WHERE archived_at IS NULL ORDER BY position, id",[],decodeCard)
+        board.cards = try rows("SELECT payload, has_activity FROM tasks WHERE archived_at IS NULL AND \(Self.visible) ORDER BY position, id",[],decodeCard)
         return board
     }
 
@@ -325,7 +343,7 @@ final class WorkspaceDatabase {
     }
 
     func archivedCard(_ id: UUID) throws -> Card? {
-        try rows("SELECT payload, has_activity FROM tasks WHERE id = ? AND archived_at IS NOT NULL",
+        try rows("SELECT payload, has_activity FROM tasks WHERE id = ? AND archived_at IS NOT NULL AND \(Self.visible)",
                  [.text(id.uuidString)],decodeCard).first
     }
     func containsArchived(_ key: TaskSourceKey) throws -> Bool {
@@ -341,7 +359,7 @@ final class WorkspaceDatabase {
         if !expression.isEmpty {
             sql += " JOIN archive_search ON archive_search.rowid = tasks.rowid"
         }
-        sql += " WHERE tasks.archived_at IS NOT NULL"
+        sql += " WHERE tasks.archived_at IS NOT NULL AND \(Self.visible)"
         if !expression.isEmpty {
             sql += " AND archive_search MATCH ?"
             parameters.append(.text(expression))
@@ -359,7 +377,7 @@ final class WorkspaceDatabase {
         }
     }
     func archivedCards() throws -> [Card] {
-        try rows("SELECT payload, has_activity FROM tasks WHERE archived_at IS NOT NULL ORDER BY archived_at DESC",[],decodeCard)
+        try rows("SELECT payload, has_activity FROM tasks WHERE archived_at IS NOT NULL AND \(Self.visible) ORDER BY archived_at DESC",[],decodeCard)
     }
     func completedRuns() throws -> Set<UUID> {
         let ids = try rows("SELECT DISTINCT completed_run FROM tasks WHERE completed_run IS NOT NULL") {

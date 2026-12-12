@@ -1,5 +1,22 @@
 # Changelog
 
+## Task Center updates · December 2026
+
+- Document the model selectors and confirmation preview in the Russian user guide.
+
+- Continue one card conversation across local chat, websites, and OpenCode.
+- Manage projects and cards from the Russian context menu.
+- Discover models from the installed CLIs and select independent engineering and review models on Ubuntu, macOS, and Android 0.8.2 (build 28).
+- Check model selection and the Android menu syntax in desktop client CI.
+
+## Android 0.8.1 (build 27) · 2026-12-11
+
+- Scan Ubuntu pairing codes in portrait with a visible square that matches the camera's decoding area.
+
+## Android 0.8.0 (build 26) · 2026-12-11
+
+- Pair the Android Ubuntu edition directly with the desktop over private Wi-Fi or Tailscale, view active work and role reports, and confirm OpenCode jobs through the existing Job Manager.
+
 ## 0.7.29 (build 52) · 2026-12-02
 
 - Add the Ubuntu Job Manager route, OpenCode approvals and session history to the Mac and Ubuntu boards.

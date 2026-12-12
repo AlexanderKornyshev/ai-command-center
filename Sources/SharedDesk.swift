@@ -7,7 +7,7 @@ import Foundation
     static var base: Rows?
     static var modified: Date?
     static var lastError: String?
-    static func hex(_ id:UUID) -> String { id.uuidString.lowercased().replacingOccurrences(of:"-",with:"") }
+    nonisolated static func hex(_ id:UUID) -> String { id.uuidString.lowercased().replacingOccurrences(of:"-",with:"") }
     static func uuid(_ s:String) -> UUID? {
         guard s.count == 32 else { return nil }
         var a=Array(s)
@@ -38,6 +38,7 @@ import Foundation
                 rows[k]=r
             }
         }
+        for key in store.sharedRemovals { rows[key] = ["removed":"1"] }
         return rows
     }
     static func tick(_ store:Workspace, _ agents:Agents) {
@@ -65,7 +66,10 @@ import Foundation
         p.arguments=["-I",script.path]
         p.standardInput=input;p.standardOutput=output;p.standardError=FileHandle.nullDevice
         var outgoing=local
-        for (k,_) in old where k.hasPrefix("c") && local[k]==nil {outgoing[k]=["archive":"1"]}
+        for (k,r) in old where k.hasPrefix("c") && local[k]==nil {
+            if let pid=r["pid"], local["p"+pid]?["removed"]=="1" {continue}
+            outgoing[k]=["archive":"1"]
+        }
         let payload=try JSONSerialization.data(withJSONObject:["base":old,"local":outgoing])
         try p.run()
         try input.fileHandleForWriting.write(contentsOf:payload)
@@ -73,7 +77,14 @@ import Foundation
         let data=output.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         guard p.terminationStatus==0,let response=try JSONSerialization.jsonObject(with:data) as? [String:Any],
-              let rows=response["rows"] as? Rows else { throw BuroError("Некорректный ответ хранилища.") }
+              var rows=response["rows"] as? Rows else { throw BuroError("Некорректный ответ хранилища.") }
+        for (k,r) in rows where r["removed"] == "1" {
+            guard let id=uuid(String(k.dropFirst())), k.hasPrefix("p") || k.hasPrefix("c") else { continue }
+            if !store.sharedRemovals.contains(k) {
+                try store.detach(id,project:k.hasPrefix("p"),sharedOnly:true)
+            }
+        }
+        rows=rows.filter { $0.value["removed"] != "1" && !store.sharedRemovals.contains($0.key) }
         var folders=[String:String]()
         for k in rows.keys where k.hasPrefix("p") {
             let slug=String(k.dropFirst())

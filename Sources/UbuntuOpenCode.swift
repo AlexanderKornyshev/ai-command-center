@@ -4,6 +4,7 @@ import Foundation
 struct UbuntuPreview: Decodable {
     struct Parameters: Decodable {
         let codex_project, codex_model, codex_task: String
+        let opencode_reviewer: String?
         let codex_read_only: Bool
     }
     struct Body: Decodable {
@@ -49,6 +50,7 @@ private func ubuntuHex(_ value: String?, _ length: Int) -> Bool {
 
 struct UbuntuJob: Codable, Equatable {
     let previewData: Data
+    var originalMessage: String?
     var jevRequested: Bool
     var id: String?
     var state = "creating"
@@ -83,6 +85,8 @@ private struct UbuntuStatus: Decodable {
     let missing: Bool?
 }
 private struct UbuntuModels: Decodable {
+    struct Catalog: Decodable { let engineers, reviewers: [String] }
+    let catalog: Catalog?
     let models: [String:String]
     let projects: [String]
     let specialists: Bool
@@ -152,7 +156,7 @@ private struct UbuntuModels: Decodable {
             c.ubuntuJob = nil
             guard !c.activity.contains(where:{$0.ubuntuReceipt?.id == job.id}) else { return }
             let p = job.preview
-            let text = p?.params.codex_task ?? ""
+            let text = job.originalMessage ?? p?.params.codex_task ?? ""
             c.activity.append(Activity(label:"Поручение",text:text))
             let summary: String
             if let proof = job.proof {
@@ -162,7 +166,7 @@ private struct UbuntuModels: Decodable {
                 summary = "OpenCode · " + job.title + " · " + (job.reason ?? "")
                     + (p?.write == true ? "\nПроверьте ветку перед повторным запуском." : "")
             }
-            let result = summary + "\nUbuntu · \(job.id ?? "") · отчёты во вкладке OpenCode"
+            let result = summary + "\nUbuntu · \(job.id ?? "") · отчёты в истории карточки"
             var entry = Activity(label:job.proof == nil ? "Ошибка запуска" : "OpenCode",text:result)
             entry.ubuntuReceipt = job
             entry.requestedModel = p?.params.codex_model
@@ -273,6 +277,7 @@ struct UbuntuCardPanel: View {
     @Binding var draft: String
     @ViewState private var settings: UbuntuModels?
     @ViewState private var project = ""
+    @ViewState private var reviewer = ""
     @ViewState private var model = ""
     @ViewState private var write = false
     @ViewState private var after = ""
@@ -281,20 +286,28 @@ struct UbuntuCardPanel: View {
     @ViewState private var consent: UbuntuConsent?
     @ViewState private var cancelJob: UbuntuJob?
 
+    private var reviewers: [String] {
+        guard let catalog = settings?.catalog, catalog.engineers.contains(model) else { return [] }
+        return catalog.reviewers
+    }
+    private var selectedQA: String? {
+        reviewer.isEmpty ? settings?.models[model] : (reviewers.contains(reviewer) ? reviewer : nil)
+    }
     private var models: [String] {
         guard let settings else { return [] }
-        return settings.models.keys.filter { !write || $0 != "gpt-6-luna" }.sorted()
+        return Set(Array(settings.models.keys) + (settings.catalog?.engineers ?? [])).filter { !write || $0 != "gpt-6-luna" }.sorted()
     }
     private var predecessor: String { write && settings?.chains == true ? after.trim : "" }
     private var localBusy: Bool {
         agents.scheduled(card.id) || card.stage == .awaitingAnswer || store.draftImports[card.id] != nil
     }
+    private var chatRequest: CardChatRequest { CardChatRequest(card:card,message:draft,limit:6000) }
     private var canPreview: Bool {
-        !localBusy && !draft.trim.isEmpty && draft.trim.utf8.count <= 6000 && models.contains(model)
+        !localBusy && !draft.trim.isEmpty && chatRequest.text.utf8.count <= 6000 && models.contains(model) && selectedQA != nil
             && settings?.projects.contains(project) == true && (predecessor.isEmpty || ubuntuHex(predecessor,32))
     }
     private func resetModel() {
-        if models.contains(model) { return }
+        if !model.isEmpty && !(write && model == "gpt-6-luna") { return }
         let preferred = write ? "gpt-6.1-terra" : "gpt-6-luna"
         model = models.contains(preferred) ? preferred : (models.first ?? "")
     }
@@ -315,12 +328,15 @@ struct UbuntuCardPanel: View {
         loading = true; issue = ""
         defer { loading = false }
         do {
-            var request: [String:Any] = ["action":"preview","model":model,"project":project,"task":draft.trim,"write":write]
+            let message = draft.trim
+            let packet = chatRequest.text
+            var request: [String:Any] = ["action":"preview","model":model,"project":project,"task":packet,"write":write]
+            if !reviewer.isEmpty { request["reviewer"] = reviewer }
             if !predecessor.isEmpty { request["after"] = predecessor }
             let data = try await UbuntuCalls.load(request)
-            let job = UbuntuJob(previewData:data,jevRequested:false)
+            let job = UbuntuJob(previewData:data,originalMessage:message,jevRequested:false)
             guard let p = job.preview, p.params.codex_project == project, p.params.codex_model == model,
-                  p.qa == settings?.models[model], p.params.codex_task == draft.trim,
+                  p.qa == selectedQA, (p.params.opencode_reviewer ?? "") == reviewer, p.params.codex_task == packet, chatRequest.text == packet, draft.trim == message,
                   p.write == write, write == (p.dest != nil), (p.after ?? "") == predecessor,
                   (p.body.opencode_after ?? "") == predecessor else {
                 throw BuroError("Параметры задания изменились. Обновите список и проверьте запрос заново.")
@@ -339,7 +355,8 @@ struct UbuntuCardPanel: View {
                   pending.state == "waiting_confirmation" else { issue = "Состояние задания изменилось."; return }
             job = pending
         } else {
-            guard !localBusy, current.ubuntuJob == nil, current.draft.trim == p.params.codex_task,
+            guard !localBusy, current.ubuntuJob == nil, current.draft.trim == job.originalMessage,
+                  CardChatRequest(card:current,message:current.draft,limit:6000).text == p.params.codex_task,
                   current.project == card.project, current.stage != .awaitingAnswer else {
                 issue = "Карточка изменилась. Проверьте задание заново."
                 return
@@ -355,7 +372,12 @@ struct UbuntuCardPanel: View {
             VStack(alignment:.leading,spacing:14) {
                 Label("OpenCode · Ubuntu",systemImage:"desktopcomputer").font(.headline)
                 if let job = card.ubuntuJob { pending(job) }
-                else { composer.task { await refresh() } }
+                else { composer.task(id:card.id) {
+                    while !Task.isCancelled {
+                        await refresh()
+                        try? await Task.sleep(nanoseconds:300_000_000_000)
+                    }
+                } }
                 if !issue.isEmpty { Text(issue).foregroundStyle(.orange).textSelection(.enabled) }
                 history
             }.padding(14).frame(maxWidth:.infinity,alignment:.leading)
@@ -410,7 +432,7 @@ struct UbuntuCardPanel: View {
         VStack(alignment:.leading,spacing:6) {
             HStack {
                 if let settings {
-                    Picker("Проект Ubuntu",selection:$project) {
+                    Picker("Репозиторий Ubuntu",selection:$project) {
                         Text("Выберите проект").tag("")
                         ForEach(settings.projects,id:\.self) { Text($0).tag($0) }
                     }
@@ -425,8 +447,15 @@ struct UbuntuCardPanel: View {
             Picker("Исполнитель",selection:$model) {
                 if models.isEmpty { Text("Нет доступных моделей").tag("") }
                 ForEach(models,id:\.self) { Text($0).tag($0) }
+                if !model.isEmpty && !models.contains(model) { Text(model + " · недоступна").tag(model) }
             }
-            if let qa = settings?.models[model] { Text("Независимая проверка · " + qa).foregroundStyle(.secondary) }
+            if !reviewers.isEmpty || !reviewer.isEmpty {
+                Picker("Claude для ревью",selection:$reviewer) {
+                    Text(settings?.models[model].map { "Авто · " + $0 } ?? "Выберите Claude").tag("")
+                    ForEach(reviewers,id:\.self) { Text($0).tag($0) }
+                    if !reviewer.isEmpty && !reviewers.contains(reviewer) { Text(reviewer + " · недоступна").tag(reviewer) }
+                }
+            } else if let qa = selectedQA { Text("Независимая проверка · " + qa).foregroundStyle(.secondary) }
             if write, settings?.chains == true {
                 HStack {
                     Menu("После задачи…") {
@@ -441,15 +470,17 @@ struct UbuntuCardPanel: View {
                     Text(ubuntuHex(predecessor,32) ? "Job Manager дождётся ACCEPT и начнёт с проверенного коммита." : "Укажите ID задания Ubuntu из 32 символов.").font(.caption)
                 }
             }
-            Text("На Ubuntu передаётся только текст ниже. Файлы Mac и история чата не добавляются.")
+            Text(chatRequest.hasContext ? "К поручению добавлены материалы из этого чата. Проверьте полный текст перед запуском." : "Введите поручение. Полный текст появится перед запуском.")
                 .font(.callout).foregroundStyle(.secondary)
             TextEditor(text:$draft).frame(height:140).overlay(RoundedRectangle(cornerRadius:8).stroke(Color.hairline))
             HStack {
-                Text("\(draft.trim.utf8.count) из 6 000 байт").font(.caption)
+                Text("\(chatRequest.text.utf8.count) из 6 000 байт" + (chatRequest.shortened ? " · история сокращена" : "")).font(.caption)
                 Spacer()
                 Button("Проверить задание") { Task { await prepare() } }
                     .buttonStyle(SolidButton()).disabled(!canPreview)
             }
+            if chatRequest.text.utf8.count > 6000 { Text("Сократите новое поручение до доступного объёма.").foregroundStyle(.orange) }
+            if !(card.draftDocuments ?? []).isEmpty { Text("Вложения Mac не входят в запрос. Вставьте нужную выдержку в сообщение.").font(.caption) }
             if localBusy { Text("Сначала завершите локальную задачу этой карточки.").foregroundStyle(.orange) }
         }.disabled(loading)
     }

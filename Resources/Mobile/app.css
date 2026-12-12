@@ -204,3 +204,37 @@ button:disabled { opacity: 0.5; }
 }
 .pairing-box h1 { margin: 0; font-size: 22px; }
 .pairing-box input { width: 100%; }
+
+/* Android · direct Ubuntu board */
+[hidden] { display:none !important; }
+#network, #monitor button { color:var(--pine); background:none; padding:7px 0; font-size:13px; }
+#monitor { padding:8px 12px; border-radius:12px; border:1px solid var(--hairline); background:var(--user-bubble); max-height:21vh; overflow:auto }
+#monitor strong { font-size:13px; }
+#monitor button { display:block; text-align:left; width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#create-phone { padding:8px 13px; font-size:14px; white-space:nowrap; }
+#phone-modal { width:min(440px,93vw); max-height:85dvh; overflow:auto; background:var(--panel); color:var(--ink); border:1px solid var(--hairline); border-radius:18px; padding:17px }
+#phone-modal::backdrop { background:#030812c0; }
+#phone-modal h2 { font-size:19px; margin:0 0 15px; }
+#phone-modal label, #settings label { display:block; margin:12px 0; font-size:14px; overflow-wrap:anywhere; }
+#phone-modal input:not([type=checkbox]), #phone-modal select, #settings select { width:100%; display:block; margin-top:5px; }
+#phone-modal input[type=checkbox] { width:20px; height:20px; vertical-align:middle; accent-color:var(--pine); }
+#phone-modal pre { max-height:35dvh; background:var(--code); padding:12px; border-radius:10px; white-space:pre-wrap; overflow:auto; overflow-wrap:anywhere; font:14px/1.5 Roboto,sans-serif; }
+#phone-modal button.route { margin:5px 0; }
+#settings { font-size:13px; margin-bottom:9px; }
+#settings summary { padding:5px 0; color:var(--pine); font-weight:600; }
+#settings .note { margin-top:8px; }
+#report { margin-top:12px; padding:14px; border:1px solid var(--hairline); background:var(--panel); border-radius:14px; overflow-wrap:anywhere; }
+#report p { margin:5px 0; }
+#report .job-id { color:var(--faint); font-size:12px; font-family:monospace; }
+#report details { border-top:1px solid var(--hairline); margin-top:8px; }
+#report summary { padding:11px 0 5px; color:var(--pine); font-size:14px; }
+#report details div { white-space:pre-wrap; font-size:14px; padding:5px 0 10px; }
+#card-title { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+#card-meta { max-height:12dvh; overflow:auto; overflow-wrap:anywhere; }
+#card-agent { flex:1; min-width:0; overflow-wrap:anywhere; }
+#messages { min-height:0; }
+#messages > * { flex-shrink:0; }
+#card .composer { max-height:54dvh; overflow:auto; }
+#board-note { min-width:0; overflow-wrap:anywhere; }
+.task-preview, .task-title { overflow-wrap:anywhere; }
+html[data-theme="light"] .issue { color:#a23513; }

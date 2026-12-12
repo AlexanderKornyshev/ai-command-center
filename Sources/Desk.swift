@@ -157,6 +157,9 @@ struct Desk: View {
         .onChange(of:selection) { _,id in lastCard = id?.uuidString ?? "" }
         .onChange(of:store.archiveRevision) { _,_ in
             if let id = selection, store.workingCard(id) == nil { selection = nil }
+            if let id = projectID, !store.board.projects.contains(where:{ $0.id == id }) {
+                reset(store.board.projects.first?.id)
+            }
         }
         .onChange(of:openUnread,initial:true) { _,value in reviewAnchors.merge(value) { _,new in new } }
         .onChange(of:reviewIDs) { _,ids in reviewAnchors = reviewAnchors.filter { ids.contains($0.key) } }
@@ -194,7 +197,8 @@ struct Desk: View {
                 }
             case .newCard(let stage):
                 if let p = project, let first = p.areas.first { CardForm(project:p,area:areaID ?? first.id,voice:voice) { name,detail,area,files,launch in
-                    let card = Card(project:p.id,area:area,title:name,detail:detail,stage:stage)
+                    var card = Card(project:p.id,area:area,title:name,detail:detail,stage:stage)
+                    if !launch && files.isEmpty { card.chatRoute = .chatGPT }
                     try await store.saveAttachments(files,for:card,to:.newCard)
                     selection = card.id
                     if launch { agents.launchNewCard(card,store:store) }
@@ -264,6 +268,10 @@ struct Desk: View {
         Button { panel = .projectConnections(project.id) } label:{
             Label(L("Доступы агентов…"),systemImage:"network")
         }.accessibilityIdentifier("project-agent-connections")
+        Divider()
+        Button("Убрать проект из Центра…",role:.destructive) {
+            store.confirmRemoval(project.id,project:true) { agents.scheduled($0) || (selection == $0 && voice.busy) }
+        }
     }
     /// Статистика открывается либо по всей программе, либо сразу по выбранному проекту.
     private func statisticsButton(project: UUID? = nil) -> some View {
@@ -285,7 +293,11 @@ struct Desk: View {
                         Button { reset(p.id) } label: { projectRow(p,status:status) }
                             .accessibilityValue(status?.title ?? "")
                             .accessibilityIdentifier("project-" + p.id.uuidString)
-                            .contextMenu { projectSettingsButton(p) }
+                            .contextMenu {
+                                Button("Открыть проект") { reset(p.id) }
+                                statisticsButton(project:p.id)
+                                projectSettingsButton(p)
+                            }
                     }
                 }.fixedSize(horizontal:false,vertical:true)
                 if let project {
@@ -295,6 +307,7 @@ struct Desk: View {
                     } label: {
                         HStack(spacing:6) { Text(project.name); projectStatusBadge(status) }
                     }.menuStyle(.borderlessButton).help(L("Выбрать проект"))
+                        .contextMenu { projectSettingsButton(project) }
                         .accessibilityValue(status?.title ?? "")
                 }
             }
@@ -472,7 +485,11 @@ struct Desk: View {
     private func overviewHeader(_ p: Project, compact: Bool, width: CGFloat, index: DeskTaskIndex) -> some View {
         HStack(alignment:.center) {
             VStack(alignment:.leading,spacing:4) {
-                if compact { projectMenu(p) } else { Text(p.name).font(.system(size:28,weight:.semibold)).lineLimit(1) }
+                if compact { projectMenu(p).contextMenu { projectSettingsButton(p) } }
+                else {
+                    Text(p.name).font(.system(size:28,weight:.semibold)).lineLimit(1)
+                        .contextMenu { projectSettingsButton(p) }
+                }
                 Text(L("Агентов: %d   /   Задач: %d",p.areas.count,index.totals[p.id,default:0])).font(.system(size:11,weight:.medium,design:.monospaced)).foregroundStyle(Color.muted) }
             Spacer()
             let waitingAcrossProjects = index.waiting
@@ -733,12 +750,19 @@ struct Desk: View {
                  open:{ openCard(card) },toggleStar:{ store.toggleStar(card.id) })
             .draggable(card.id.uuidString)
             .contextMenu {
+                Button("Открыть задачу") { openCard(card) }
+                Button("Переименовать…") { store.askToRename(card.id) }
+                Button(card.starredAt == nil ? "В избранное" : "Убрать из избранного") { store.toggleStar(card.id) }
+                Divider()
                 ForEach(Stage.manual) { stage in
                     Button(stage.title) { store.edit(card.id) { $0.stage = stage } }.disabled(agents.scheduled(card.id))
                 }
                 Divider()
                 Button(L("В архив")) { store.archiveCard(card.id) }
                     .disabled(agents.scheduled(card.id) || !store.canArchive(card) || (selection == card.id && voice.busy))
+                Button("Удалить задачу…",role:.destructive) {
+                    store.confirmRemoval(card.id) { agents.scheduled($0) || (selection == $0 && voice.busy) }
+                }
             }
     }
     /// Экспорт берёт актуальную запись каталога: назначение проекта — её копия.

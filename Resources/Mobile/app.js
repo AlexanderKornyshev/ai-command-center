@@ -3,7 +3,8 @@
 const STORE_KEY = 'buro-token';
 const STORE_PROJECT = 'buro-project';
 const el = (id) => document.getElementById(id);
-const remote = window.BuroRemote;
+const phone = window.UbuntuPhone;
+const remote = phone || window.BuroRemote;
 
 const state = {
     token: '',
@@ -160,7 +161,7 @@ function moment(value) {
     const date = new Date(value);
     const today = new Date();
     const sameDay = date.toDateString() === today.toDateString();
-    return date.toLocaleString('en', sameDay
+    return date.toLocaleString(phone ? 'ru' : 'en', sameDay
         ? { hour: '2-digit', minute: '2-digit' }
         : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
@@ -168,8 +169,8 @@ function moment(value) {
 function clock(seconds) {
     const total = Math.max(0, Math.round(seconds));
     const minutes = Math.floor(total / 60);
-    if (minutes < 60) return minutes + ' min ' + String(total % 60).padStart(2, '0') + ' s';
-    return Math.floor(minutes / 60) + ' h ' + String(minutes % 60).padStart(2, '0') + ' min';
+    if (minutes < 60) return minutes + ' мин ' + String(total % 60).padStart(2, '0') + ' с';
+    return Math.floor(minutes / 60) + ' ч ' + String(minutes % 60).padStart(2, '0') + ' мин';
 }
 
 function avatar(photo, color) {
@@ -179,7 +180,7 @@ function avatar(photo, color) {
 
 function runClock(card, className = '') {
     const styling = className ? ' class="' + className + '"' : '';
-    if (card.paused) return '<span' + styling + '>Paused ' + clock(card.run ?? 0) + '</span>';
+    if (card.paused) return '<span' + styling + '>Пауза ' + clock(card.run ?? 0) + '</span>';
     if (!card.started) return '';
     const time = clock((Date.now() - new Date(card.started).getTime()) / 1000);
     return '<span' + styling + ' data-started="' + escaped(card.started) + '">' + time + '</span>';
@@ -195,12 +196,13 @@ function renderBoard(board) {
     picker.value = state.project;
     const cards = board.cards.filter((card) => card.project === state.project);
     const notes = [];
-    if (board.waiting) notes.push('Awaiting a reply: ' + board.waiting);
+    if (board.waiting) notes.push('Ждут ответа · ' + board.waiting);
     const pending = projects.find((item) => item.id === state.project)?.pending ?? board.pending;
-    if (pending) notes.push('Queued: ' + pending);
+    if (pending) notes.push('В очереди · ' + pending);
     const running = cards.filter((card) => card.running).length;
-    if (running) notes.push('Running: ' + running);
-    el('board-note').textContent = notes.join(' · ') || 'Version ' + board.app.version + ' on Mac';
+    if (running) notes.push('В работе · ' + running);
+    el('board-note').textContent = notes.join(' · ') || (phone ? 'Задач в проекте · ' + cards.length : 'Version ' + board.app.version + ' on Mac');
+    if (phone) phone.board(board);
     el('board-empty').hidden = cards.length > 0;
 
     let html = '';
@@ -220,12 +222,14 @@ function renderBoard(board) {
 
 function taskCard(card) {
     const marks = [];
-    if (card.approvals) marks.push('<span class="mark ask">Awaiting approval</span>');
-    if (card.waitingForAnswer && !card.approvals) marks.push('<span class="mark ask">Question for you</span>');
-    if (card.running) marks.push('<span class="mark live">' + escaped(card.progress || 'Working') + '</span>');
+    if (Number(card.approvals)>0) marks.push('<span class="mark ask">Нужно подтверждение</span>');
+    if (card.waitingForAnswer && !card.approvals) marks.push('<span class="mark ask">Вопрос для вас</span>');
+    if (card.starred) marks.push('<span class="mark">★</span>');
+    if (card.running) marks.push('<span class="mark live">' + escaped(card.progress || 'В работе') + '</span>');
+    if (card.liveRoles) marks.push('<span class="mark">Роли · ' + Number(card.doneRoles) + ' из ' + Number(card.liveRoles) + '</span>');
     const timer = runClock(card, 'mark');
     if (timer) marks.push(timer);
-    if (card.unread) marks.push('<span class="mark">Unread</span>');
+    if (card.unread) marks.push('<span class="mark">Не прочитано</span>');
     if (card.reference) marks.push('<span class="mark">' + escaped(card.reference) + '</span>');
     const button = '<button class="task' + (card.unread ? ' unread' : '') + '" data-id="' + card.id + '">' +
         '<span class="task-head">' + avatar(card.photo, card.color) +
@@ -251,13 +255,13 @@ function renderCard(card) {
     badge.textContent = card.stage;
     badge.style.color = stage ? stage.color : 'var(--muted)';
     el('card-meta').textContent = [card.engine, card.model, card.mode, card.access,
-        card.worked ? 'Total ' + clock(card.worked) : ''].filter(Boolean).join(' · ');
+        card.worked ? 'Всего ' + clock(card.worked) : ''].filter(Boolean).join(' · ');
 
     const progress = el('card-progress');
     progress.hidden = !card.running && !card.paused && !card.queued.length;
-    progress.innerHTML = [card.running ? escaped(card.progress || 'Working') : '',
+    progress.innerHTML = [card.running ? escaped(card.progress || 'В работе') : '',
         runClock(card),
-        card.queued.length ? 'Queued messages: ' + card.queued.length : ''].filter(Boolean).join(' · ');
+        card.queued.length ? 'В очереди · ' + card.queued.length : ''].filter(Boolean).join(' · ');
     el('stop').hidden = !card.running;
     el('send').textContent = card.waitingAnswer ? 'Reply' : (card.running ? 'Queue' : 'Send');
     const issue = el('card-issue');
@@ -269,19 +273,20 @@ function renderCard(card) {
         previous.messages.at(-1)?.text !== card.messages.at(-1)?.text ||
         previous.detail !== card.detail;
     if (changed) {
-        let html = card.detail ? '<div class="msg system"><div class="msg-head">Task description</div><div class="bubble">' +
+        let html = card.detail ? '<div class="msg system"><div class="msg-head">Описание задачи</div><div class="bubble">' +
             markdown(card.detail) + '</div></div>' : '';
         html += card.messages.map(bubble).join('');
         el('thread').innerHTML = html;
         if (state.atBottom || !previous || previous.id !== card.id) toBottom();
     }
+    if (phone) phone.card(card, previous);
     renderApproval(card);
     if (card.unread) api('/cards/' + card.id + '/viewed', { method: 'POST', body: { resultID: card.resultID } }).catch(() => {});
 }
 
 function bubble(message) {
     const head = [escaped(message.author), escaped(message.details), moment(message.time)].filter(Boolean).join(' · ');
-    const files = message.files.length ? '<div class="files">Attachments: ' + escaped(message.files.join(', ')) + '</div>' : '';
+    const files = message.files.length ? '<div class="files">Вложения · ' + escaped(message.files.join(', ')) + '</div>' : '';
     return '<div class="msg ' + message.kind + '">' +
         '<div class="msg-head">' + (message.kind === 'agent' && message.photo ? avatar(message.photo) : '') + head + '</div>' +
         '<div class="bubble' + (message.question ? ' question' : '') + '">' + markdown(message.text, message.kind === 'agent') + files + '</div></div>';
@@ -335,7 +340,8 @@ async function openCard(id) {
     el('approval').hidden = true;
     el('stop').hidden = true;
     showIssue('');
-    if (remote) {
+    if (phone) phone.open(id);
+    else if (remote) {
         const pending = pendingMessage(id);
         el('input').value = pending?.text || '';
         el('input').readOnly = Boolean(pending);
@@ -355,6 +361,7 @@ function pendingKey(id) { return 'buro-pending-' + id; }
 function pendingMessage(id) { return JSON.parse(localStorage.getItem(pendingKey(id)) || 'null'); }
 
 async function send() {
+    if (phone) return phone.preview();
     const field = el('input');
     const text = field.value.trim();
     const id = state.cardID;
@@ -410,19 +417,24 @@ async function refresh() {
             const card = await api('/cards/' + id);
             if (state.cardID === id) renderCard(card);
         } else if (!el('board').hidden) {
-            renderBoard(await api('/board'));
+            const data = await api('/board');
+            if (!el('board').hidden) renderBoard(data);
         }
-        link('Mac online', true);
+        if (phone) phone.connected();
+        link(phone ? 'Ubuntu в сети' : 'Mac online', true);
     } catch (error) {
+        if (phone) { phone.offline(error); return; }
         link(error.message.includes('access code') ? 'Access code required' : 'Mac offline', false);
     }
 }
 
 function restartPoll() {
+    const generation = state.generation = (state.generation || 0) + 1;
     clearTimeout(state.poll);
     const tick = async () => {
         // Пока доску ни разу не показали, обновляем и в фоне: иначе экран останется пустым.
         if ((state.token || remote?.online()) && (document.visibilityState === 'visible' || !state.board)) await refresh();
+        if (generation !== state.generation) return;
         const quick = state.card?.running || state.board?.cards?.some((card) => card.running);
         state.poll = setTimeout(tick, quick ? 1500 : 3000);
     };
@@ -485,7 +497,8 @@ document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') refresh();
 });
 
-if (remote) {
+if (phone) phone.init();
+else if (remote) {
     el('pairing-hint').textContent = 'On the Mac open Mobile access, choose Internet, then Connect Android.';
     el('pairing-input').placeholder = 'Or paste the pairing link from your Mac';
     el('pairing-send').textContent = 'Connect using link';

@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import SwiftUI
 
 struct ChatModel: Identifiable, Equatable {
@@ -46,6 +47,82 @@ enum ReasoningEffort: String, CaseIterable, Codable {
     }
 }
 
+// A picker can appear in several cards at once. Share the discovery and keep
+// the last successful reply when the desktop goes offline.
+private final class CLIModelCatalog: ObservableObject {
+    static let shared = CLIModelCatalog()
+    private let lock = NSLock()
+    private var snapshots: [String:[ChatModel]] = [:]
+    private var attempted: [String:TimeInterval] = [:]
+    @Published private(set) var version = 0
+
+    func snapshot(_ engine: Engine) -> [ChatModel]? {
+        lock.lock(); defer { lock.unlock() }
+        return snapshots[engine.rawValue]
+    }
+
+    func refresh(_ engine: Engine) {
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        if let prior = attempted[engine.rawValue], now-prior < 295 { lock.unlock(); return }
+        attempted[engine.rawValue] = now
+        lock.unlock()
+        DispatchQueue.global(qos:.utility).async {
+            guard let models = try? Self.query(engine), !models.isEmpty else { return }
+            self.lock.lock()
+            let changed = self.snapshots[engine.rawValue] != models
+            self.snapshots[engine.rawValue] = models
+            self.lock.unlock()
+            if changed { DispatchQueue.main.async { self.version += 1 } }
+        }
+    }
+
+    private static func query(_ engine: Engine) throws -> [ChatModel] {
+        let process = Process(), output = Pipe(), input = Pipe()
+        process.executableURL = try LocalCLI.path(engine)
+        process.environment = LocalCLI.environment()
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at:folder,withIntermediateDirectories:false)
+        defer { try? fm.removeItem(at:folder) }
+        process.currentDirectoryURL = folder
+        process.arguments = engine == .codex ? ["debug","models"] :
+            ["-p","--input-format","stream-json","--output-format","stream-json","--verbose","--no-session-persistence",
+             "--tools","","--disable-slash-commands","--strict-mcp-config","--setting-sources","","--settings",#"{"disableAllHooks":true}"#]
+        process.standardOutput = output; process.standardError = FileHandle.nullDevice; process.standardInput = input
+        let writer = input.fileHandleForWriting
+        guard fcntl(writer.fileDescriptor,F_SETNOSIGPIPE,1) != -1 else { return [] }
+        try process.run()
+        let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline:.now()+15,execute:deadline)
+        defer { deadline.cancel(); if process.isRunning { process.terminate() } }
+        if engine == .claude {
+            try writer.write(contentsOf:Data((#"{"type":"control_request","request_id":"acc-models","request":{"subtype":"initialize"}}"# + "\n").utf8))
+        }
+        try writer.close()
+        let bytes = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return [] }
+        if engine == .codex { return ChatModels.decodeCatalog(bytes) }
+        for line in bytes.split(separator:10) {
+            guard let frame = try? JSONSerialization.jsonObject(with:Data(line)) as? [String:Any],
+                  frame["type"] as? String == "control_response", let reply = frame["response"] as? [String:Any],
+                  reply["request_id"] as? String == "acc-models", reply["subtype"] as? String == "success",
+                  let body = reply["response"] as? [String:Any], let rows = body["models"] as? [[String:Any]] else { continue }
+            return rows.compactMap { row -> ChatModel? in
+                guard let alias = row["value"] as? String, alias != "default",
+                      let name = row["displayName"] as? String else { return nil }
+                let id = row["resolvedModel"] as? String ?? alias
+                guard id.range(of:#"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"#,options:.regularExpression) != nil else { return nil }
+                return ChatModel(id:id,name:name,
+                                 efforts:(row["supportedEffortLevels"] as? [String] ?? []).compactMap(ReasoningEffort.init(rawValue:)),
+                                 speeds:row["supportsFastMode"] as? Bool == true ? [.fast] : [])
+            }
+        }
+        return []
+    }
+}
+
 enum ChatModels {
     private struct Catalog: Decodable {
         struct Item: Decodable {
@@ -88,6 +165,9 @@ enum ChatModels {
         return process.terminationStatus == 0 ? decodeCatalog(bytes) : []
     }()
     static func choices(_ engine: Engine) -> [ChatModel] {
+        if let models = CLIModelCatalog.shared.snapshot(engine) {
+            return engine == .claude ? [ChatModel(id:"sonnet",name:"Sonnet · автоматически")] + models.filter { $0.id != "sonnet" } : models
+        }
         if engine == .codex { return codex }
         return ["sonnet","opus","fable","haiku"].map { ChatModel(id:$0,name:"Claude " + $0.capitalized) }
     }
@@ -96,8 +176,8 @@ enum ChatModels {
         return choices(engine).first { $0.id == id }?.name ?? id
     }
     static func efforts(for engine: Engine, model: String?) -> [ReasoningEffort] {
-        if engine == .claude { return [.low,.medium,.high,.xhigh,.max] }
-        return codex.first { $0.id == model }?.efforts ?? [.low,.medium,.high,.xhigh]
+        if engine == .claude { return choices(engine).first { $0.id == model }?.efforts ?? [.low,.medium,.high,.xhigh,.max] }
+        return choices(engine).first { $0.id == model }?.efforts ?? [.low,.medium,.high,.xhigh]
     }
     /// Fast mode Claude Code доступен только на Opus: CLI проверяет `opus-5` и `opus-4-8`.
     private static func claudeSupportsFastMode(_ model: String?) -> Bool {
@@ -105,8 +185,8 @@ enum ChatModels {
         return name == "opus" || name.contains("opus-5") || name.contains("opus-4-8")
     }
     static func speeds(for engine: Engine, model: String?) -> [SpeedTier] {
-        if engine == .claude { return claudeSupportsFastMode(model) ? [.fast] : [] }
-        return codex.first { $0.id == model }?.speeds ?? []
+        if engine == .claude { return choices(engine).first { $0.id == model }?.speeds ?? (claudeSupportsFastMode(model) ? [.fast] : []) }
+        return choices(engine).first { $0.id == model }?.speeds ?? []
     }
 }
 struct AgentModelDefaults: Codable, Equatable {
@@ -237,6 +317,7 @@ struct ChatSpeedPicker: View {
 }
 
 struct ChatModelPicker: View {
+    @ObservedObject private var catalog = CLIModelCatalog.shared
     let engine: Engine
     let selection: String?
     var resetLabel: String = L("По умолчанию")
@@ -261,6 +342,12 @@ struct ChatModelPicker: View {
             HStack(spacing:4) { Image(systemName:"cpu"); Text(ChatModels.title(selection,for:engine)).lineLimit(1) }
                 .font(.system(size:12,weight:.semibold)).foregroundStyle(Color.pine)
         }.menuStyle(.borderlessButton).fixedSize().help(L("Модель для %@",engine.rawValue)).accessibilityLabel(L("Модель %@",engine.rawValue))
+            .task(id:engine.rawValue) {
+                while !Task.isCancelled {
+                    catalog.refresh(engine)
+                    try? await Task.sleep(nanoseconds:300_000_000_000)
+                }
+            }
             .alert(L("Модель %@",engine.rawValue),isPresented:$custom) {
                 TextField(L("Идентификатор модели"),text:$name)
                 Button(L("Отмена"),role:.cancel){}

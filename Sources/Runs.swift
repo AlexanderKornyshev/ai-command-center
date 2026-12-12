@@ -500,7 +500,7 @@ final class Agents: ObservableObject {
         }
         guard !selection.scheduled else { return }
         if store.workingCard(id)?.ubuntuJob != nil {
-            store.error = "Чтобы запросить отмену на Ubuntu, откройте вкладку OpenCode в карточке."
+            store.error = "Откройте карточку задания Ubuntu и нажмите «Запросить отмену» в режиме OpenCode."
             return
         }
         guard let card = store.board.cards.first(where:{ $0.id == id }), stage(for:card) == .queued,

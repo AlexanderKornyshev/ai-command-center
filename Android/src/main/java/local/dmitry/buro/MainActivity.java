@@ -39,18 +39,31 @@ public final class MainActivity extends ComponentActivity {
         .callTimeout(15, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
         .build();
+    private UbuntuPhone ubuntu;
     private WebView page;
     private WebMessagePort bridge;
     private WebSocket socket;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if ("ubuntu".equals(BuildConfig.FLAVOR)) {
+            ubuntu = new UbuntuPhone(this,(id,result) -> emit("ubuntu",id,"value",result));
+        }
         var scanner = registerForActivityResult(new ScanContract(), result -> {
             if (result.getContents() != null) {
-                emit("scan", "", "value", result.getContents());
+                if (ubuntu != null) ubuntu.pair(result.getContents());
+                else emit("scan", "", "value", result.getContents());
             }
         });
         page = new WebView(this);
+        if (ubuntu != null) {
+            getOnBackPressedDispatcher().addCallback(this,new androidx.activity.OnBackPressedCallback(true) {
+                @Override public void handleOnBackPressed() {
+                    page.evaluateJavascript("window.phoneBack ? window.phoneBack() : false",
+                        handled -> { if (!"true".equals(handled)) moveTaskToBack(true); });
+                }
+            });
+        }
         page.setBackgroundColor(0xff09111a);
         page.getSettings().setJavaScriptEnabled(true);
         page.getSettings().setDomStorageEnabled(true);
@@ -61,7 +74,9 @@ public final class MainActivity extends ComponentActivity {
                 Uri url = request.getUrl();
                 if ("https".equals(url.getScheme()) && "appassets.androidplatform.net".equals(url.getHost())
                         && "GET".equals(request.getMethod())) {
-                    return asset(url.getPath());
+                    String path = url.getPath();
+                    if (ubuntu != null && "/relay.js".equals(path)) path = "/ubuntu.js";
+                    return asset(path);
                 }
                 return missing();
             }
@@ -84,10 +99,17 @@ public final class MainActivity extends ComponentActivity {
                         try {
                             JSONObject json = new JSONObject(message.getData());
                             if ("scan".equals(json.getString("kind"))) {
-                                scanner.launch(new ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                    .setPrompt("Point the camera at the QR code on your Mac").setBeepEnabled(false));
+                                ScanOptions options = new ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                    .setBeepEnabled(false);
+                                if (ubuntu != null) {
+                                    options.setOrientationLocked(false);
+                                } else {
+                                    options.setPrompt("Point the camera at the QR code on your Mac");
+                                }
+                                scanner.launch(options);
                             } else {
-                                receive(json);
+                                if (ubuntu != null) ubuntu.receive(json);
+                                else receive(json);
                             }
                         } catch (JSONException | IllegalArgumentException ignored) {}
                     }
@@ -228,6 +250,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override protected void onDestroy() {
         if (socket != null) socket.cancel();
+        if (ubuntu != null) ubuntu.close();
         network.dispatcher().cancelAll();
         if (bridge != null) bridge.close();
         bridge = null;

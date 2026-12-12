@@ -154,6 +154,9 @@ struct Card: Identifiable, Codable, Equatable {
     var title: String
     var sharedUbuntuAnswer: String?
     var ubuntuJob: UbuntuJob?
+    var chatRoute: CardChatRoute?
+    var pendingWebsiteQuestions: [String:String]?
+    var websiteAnswerDrafts: [String:String]?
     var hasCustomTitle: Bool?
     var detail = ""
     var reference = ""
@@ -441,6 +444,7 @@ final class Workspace: ObservableObject {
     private var deskCache: (revision: Int, runs: DeskRunState, anchors: [UUID:Date], index: DeskTaskIndex)?
     private(set) var taskRevision = 0
     private(set) var archiveRevision = 0
+    private(set) var sharedRemovals = Set<String>()
     private var blocked = false
     var draftImports: [UUID:Int] = [:]
     private var dirtyDrafts: Set<UUID> = []
@@ -454,6 +458,7 @@ final class Workspace: ObservableObject {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let database = try WorkspaceDatabase(directory:folder)
             self.database = database
+            sharedRemovals = try database.sharedRemovals()
             if let stored = try database.loadBoard() {
                 board = stored
                 rebuildCardIndices()
@@ -667,6 +672,40 @@ final class Workspace: ObservableObject {
     func canArchive(_ card: Card) -> Bool {
         card.ubuntuJob == nil && card.running != true && card.stage != .active && card.interruptedCommand == nil &&
         card.queuedMessages?.isEmpty != false && draftImports[card.id] == nil
+    }
+
+    func isShared(_ project: Project) -> Bool {
+        let root = file.deletingLastPathComponent().appendingPathComponent("Exchange/Projects")
+        return project.folder == root.appendingPathComponent(SharedDesk.hex(project.id)).path
+    }
+
+    /// Keep original files and task data. A project and its archive leave the UI atomically.
+    func detach(_ id: UUID, project: Bool, sharedOnly: Bool = false) throws {
+        guard !blocked, let database else { throw BuroError("Хранилище недоступно.") }
+        let card = project ? nil : workingCard(id) ?? archivedCard(id)
+        guard let owner = board.projects.first(where:{ $0.id == (project ? id : card?.project) }) else { return }
+        let shared = isShared(owner)
+        if sharedOnly && !shared { return }
+        let affected = board.cards.filter { project ? $0.project == id : $0.id == id }
+        guard affected.allSatisfy(canArchive) else {
+            throw BuroError("Дождитесь завершения активных задач и загрузки файлов.")
+        }
+        var next = board
+        if project { next.projects.removeAll { $0.id == id } }
+        next.cards.removeAll { project ? $0.project == id : $0.id == id }
+        let removed = try database.transaction {
+            try persistDrafts(in:database)
+            try database.markRemoved(id,project:project,shared:shared)
+            if project { try database.saveConfiguration(next) }
+            return try database.sharedRemovals()
+        }
+        clearDirtyDrafts()
+        objectWillChange.send()
+        board = next
+        sharedRemovals = removed
+        rebuildCardIndices()
+        taskRevision &+= 1
+        archiveRevision &+= 1
     }
 
     @discardableResult func archiveCard(_ id: UUID, now: Date = Date()) -> Bool {

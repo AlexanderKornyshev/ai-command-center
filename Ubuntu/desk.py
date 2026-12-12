@@ -1,4 +1,4 @@
-"""Local WebKit view in a GTK window. No HTTP listener or remote assets."""
+"""Local WebKit view in GTK. Optional paired Android access uses private HTTPS."""
 import asyncio
 from http.client import HTTPException
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +21,8 @@ from gi.repository import WebKit2
 from board import Gtk, GLib, Window, HOME, HERE, DEFAULTS, MODES, ROLES, EXAMPLES, DEV, EDIT, RUNNING
 import chats, opencode_jobs as oc
 import dictation
-from local import CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_EFFORTS, codex_models
+from mobile import PhoneAccess
+from local import CLAUDE_EFFORTS, CODEX_EFFORTS, codex_models, claude_models, claude_choice, refresh_cli_models
 from limits import fetch, choose
 
 MODES = dict({k:v.replace("Claude","Claude Code") for k,v in MODES.items()},auto="По лимитам · один исполнитель")
@@ -47,7 +48,7 @@ def cut(text,size):
     """Keep the beginning and the end of a text within size UTF-8 bytes."""
     raw=text.encode()
     if len(raw)<=size:return text
-    mark="\n[…сокращено для OpenCode…]\n"
+    mark="\n[…история сокращена…]\n"
     room=size-len(mark.encode())
     if room<60:return ""
     head=raw[:room*2//3].decode(errors="ignore")
@@ -62,6 +63,70 @@ def shorten(parts,used,limit=6000):
     weight=sum(w for _,_,w in parts) or 1
     for p in parts:p[1]=cut(p[1],max(0,budget*p[2]//weight))
     parts[:]=[p for p in parts if p[1].strip()]
+
+def continuation_parts(card):
+    """The first request, the last working version and the most recent feedback."""
+    turns = [*card.get("turns", []), card]
+    exchanges = [(turn, [e for e in turn.get("events", []) if "answer" in e])
+                 for turn in turns]
+    completed = [(turn, replies) for turn, replies in exchanges if replies]
+    parts = []
+    seen = set()
+
+    def include(label, body, weight):
+        if body and body.strip() and body not in seen:
+            parts.append([label + ":\n", body, weight])
+            seen.add(body)
+
+    if not completed and not card.get("started") and not card.get("turns"):
+        return parts
+    initial = card.get("original") or card.get("text", "")
+    include("Исходное поручение", initial, 2)
+    if completed:
+        last_turn, replies = completed[-1]
+        # A follow-up review can have no file of its own. Preserve the latest
+        # actual file independently of the position of that review in the chat.
+        latest_file = next((e["content"] for _, events in reversed(completed)
+                            for e in reversed(events) if e.get("content")), None)
+        if latest_file:
+            include("Последняя версия файла из карточки (данные)", latest_file, 5)
+        # Keep the author's answer through several later reviews, including
+        # site answers which do not have a separate file payload.
+        covered = {e["engine"] for e in replies if e.get("answer")}
+        retained = []
+        for index, (_, earlier) in enumerate(reversed(completed[:-1])):
+            for event in reversed(earlier):
+                if event.get("answer") and (event["engine"] not in covered or index == 0):
+                    retained.append(event)
+                    covered.add(event["engine"])
+        for event in reversed(retained):
+            include("Предшествующий ответ " + event["engine"] + " (данные)", event["answer"], 3)
+        include("Последнее поручение", last_turn.get("text"), 1)
+        for e in replies:
+            label = e["engine"] + (" без подтверждения ролей" if e.get("unverified") else "")
+            include("Предыдущий ответ " + label + " (данные)", e["answer"], 4)
+    if not completed or completed[-1][0] is not card:
+        include("Последнее поручение без ответа", card.get("text"), 1)
+    return parts
+
+def compose(c,text,refs):
+    files=c.get("materials",[])
+    raw=text
+    user_text=material.prompt(text,files)
+    text=pages.prompt(user_text,refs)
+    parts = continuation_parts(c)
+    topic="Тема карточки (данные): "+c["title"]+"\nИсходная переписка или описание задачи не приложены автоматически.\n" if c.get("link") else ""
+    # A title the owner typed is part of the task; one derived from the message is not repeated.
+    if not topic and c.get("title") and c["title"] not in (c.get("original") or c.get("text") or "")+"\n"+text:
+        topic="Тема карточки: "+c["title"]+"\n"
+    shorten(parts, len((topic+"Новое поручение:\n"+text).encode()),
+            6000 if c["mode"]=="opencode" else 180000)
+    context="".join(label+body+"\n" for label,body,_ in parts)+("Новое поручение:\n" if parts else "")
+    if topic:
+        context=topic+context
+    if len((context+text).encode())>180000:raise ValueError("Текст вместе с контекстом превышает 180 КБ. Сократите его или начните новую задачу.")
+    request=dict(raw=raw,user_text=user_text,text=text,refs=refs)
+    return request,context+text
 
 def date():
     return datetime.datetime.now().isoformat(" ",timespec="seconds")
@@ -128,9 +193,11 @@ class Desk(Gtk.ApplicationWindow):
         self.asof=0
         migrate()
         self.settings=json.loads((DATA/"settings.json").read_text())
+        self.removed=set(self.settings.get("removed",[]))
         self.cards={}
         for p in sorted(DATA.glob("card-*.json")):
             c=json.loads(p.read_text())
+            if "c"+p.stem[5:] in self.removed or "p"+sources.pid(c["project"]) in self.removed:continue
             if c["status"] in (RUNNING,"В очереди"):
                 if c["status"]=="В очереди":restore_draft(c)
                 c.update(stage="review",status="Прервано при закрытии")
@@ -138,18 +205,22 @@ class Desk(Gtk.ApplicationWindow):
             self.cards[p.stem]=c
         self.oc=oc.Jobs(self,GLib)
         self.dictation=dictation.Recorder(self,GLib)
+        self.phone=PhoneAccess(self,HOME,compose,GLib)
+        self.connect("destroy",lambda *_:self.phone.stop())
         self.bridge=WebKit2.UserContentManager()
         self.bridge.register_script_message_handler("acc")
         self.bridge.connect("script-message-received::acc",self.handle)
         self.view=WebKit2.WebView.new_with_user_content_manager(self.bridge)
         self.view.get_settings().set_enable_write_console_messages_to_stdout(True)
         self.view.connect("decide-policy",self.policy)
+        self.view.connect("context-menu",lambda *_:True)  # desk.js supplies Russian actions
         self.sites=chats.Sites(self,HOME)
         self.add(self.sites.root)
         src=(HERE/"desk.html").read_text()
         for tag,f in [("@@CSS","desk.css"),("@@JS","desk.js")]:
             src=src.replace(tag,(HERE/f).read_text())
         self.view.load_html(src,None)
+        GLib.idle_add(self.phone.restore)
         GLib.timeout_add_seconds(300,self.refresh)
         if self.cfg.get("ssh"):GLib.timeout_add_seconds(30,self.sync)
         if self.cfg.get("repos"):GLib.timeout_add_seconds(900,self.import_sources)
@@ -177,21 +248,25 @@ class Desk(Gtk.ApplicationWindow):
         if getattr(self,"loading_models",False):return
         self.loading_models=True
         def worker():
+            catalog=oc.model_catalog({})
             chains=False
             try:
                 summary=oc.api()
                 chains=summary.get("opencode_chains") is True
                 routes=oc.model_routes(summary)
+                catalog=oc.model_catalog(summary)
                 specialists=summary.get("opencode_specialists") is True
             except (OSError,ValueError,HTTPException):routes,specialists={},False
-            GLib.idle_add(self.got_models,codex_models(),routes,specialists,chains)
+            refresh_cli_models()
+            GLib.idle_add(self.got_models,codex_models(),routes,specialists,chains,catalog)
         threading.Thread(target=worker,daemon=True).start()
 
-    def got_models(self,models,routes,specialists=False,chains=False):
+    def got_models(self,models,routes,specialists=False,chains=False,catalog=None):
         self.loading_models=False
+        self.oc.catalog=catalog or oc.model_catalog({})
         self.oc.models=routes
         self.oc.specialists=specialists
-        self.send("models",codexModels=models,ocModels=routes,ocSpecialists=specialists,ocChains=chains)
+        self.send("models",codexModels=models,claudeModels=claude_models(),ocModels=routes,ocCatalog=self.oc.catalog,ocSpecialists=specialists,ocChains=chains)
 
     def service_key(self):
         if getattr(self,"saving_key",False):
@@ -251,18 +326,61 @@ class Desk(Gtk.ApplicationWindow):
         put(k,self.cards[k])
         self.send("card",key=k,card=self.cards[k],busy=self.locked(),select=select)
 
-    def changed(self,keys):
+    def changed(self,keys,detached=()):
         put("settings",self.settings)
         for k in keys:put(k,self.cards[k])
-        self.send("changed",projects=self.settings["projects"],cards={k:self.cards[k] for k in keys})
+        self.send("changed",projects=self.settings["projects"],cards={k:self.cards[k] for k in keys},detached=detached)
+
+    def protected(self):
+        keys=set(self.locked())|self.reading_files|set(self.page_requests)|self.oc.inflight
+        if self.sites.pending:keys.add(self.sites.pending[0])
+        if self.dictation.proc:keys.add(self.dictation.key)
+        return keys
+
+    def detach(self,markers):
+        markers=set(markers)-self.removed
+        if not markers:return []
+        projects=dict(self.settings["projects"])
+        cards=dict(self.cards)
+        detached=sources.remove(markers,projects,cards)
+        if self.protected().intersection(detached):
+            raise ValueError("Сначала завершите работу с активной задачей.")
+        settings=dict(self.settings,projects=projects,removed=sorted(self.removed|markers))
+        if settings.get("project") not in projects:settings["project"]=next(iter(projects),"")
+        if settings.get("selected") in detached:settings["selected"]=""
+        put("settings",settings)
+        self.settings,self.cards=settings,cards
+        self.removed.update(markers)
+        if self.oc.preview and self.oc.preview[0] in detached:self.oc.preview=None
+        return detached
+
+    def remove_entry(self,m):
+        project=m["action"]=="removeProject"
+        def target():
+            if project:
+                p=m["pid"]
+                keys={k for k,c in self.cards.items() if c["project"]==p}
+                return "p"+sources.pid(p),self.settings["projects"][p],keys
+            k=m["key"]
+            return "c"+k[5:],self.cards[k].get("title") or "Без названия",{k}
+        marker,name,keys=target()
+        if keys.intersection(self.protected()):raise ValueError("Сначала завершите работу с активной задачей.")
+        subject=(f"проект «{name}» вместе с задачами (включая архив, всего {len(keys)})"
+                 if project else f"задачу «{name}» вместе с перепиской")
+        scope=" на Ubuntu и Mac" if self.cfg.get("ssh") else ""
+        if not self.confirm(f"Убрать {subject} из Центра задач{scope}?\n\nПапки, файлы, репозитории и исходные чаты сохранятся."):return
+        if target()!=(marker,name,keys):raise ValueError("Состав доски изменился. Проверьте выбор ещё раз.")
+        detached=self.detach({marker})
+        self.send("changed",projects=self.settings["projects"],cards={},detached=detached)
+        self.sync()
 
     def sync(self):
         if not self.cfg.get("ssh") or self.syncing:return True
-        if self.locked() or self.sites.pending:
+        if self.protected():
             self.send("sync",state="Mac · после заданий")
             return True
         self.syncing=True
-        now=sources.snapshot(self.settings["projects"],self.cards)
+        now=sources.snapshot(self.settings["projects"],self.cards,self.removed)
         def worker():
             try:result=sources.exchange(self.cfg,self.base,now)
             except Exception:result=None
@@ -275,21 +393,26 @@ class Desk(Gtk.ApplicationWindow):
         if response is None:
             self.send("sync",state="Mac · нет связи")
             return
+        if self.protected():
+            self.send("sync",state="Mac · после заданий")
+            return
+        rows=response["rows"]
+        markers={k for k,r in rows.items() if r.get("removed")=="1"}
+        new=markers-self.removed
+        detached=self.detach(new)
         projects=self.settings["projects"]
         # Rebase edits made during the request without replacing any live job or draft.
-        current=sources.snapshot(projects,self.cards)
-        rows=response["rows"]
+        current=sources.snapshot(projects,self.cards,self.removed)
         applied={}
         for k,r in rows.items():
-            if k.startswith("c") and ("card-"+k[1:] in self.locked() or self.sites.pending):continue
             merged=dict(r)
             for f,v in current.get(k,{}).items():
                 if v!=sent.get(k,{}).get(f):merged[f]=v
             applied[k]=merged
         names=dict(projects)
-        keys=sources.apply(applied,projects,self.cards,date())
+        keys=sources.apply(applied,projects,self.cards,date(),self.removed)
         self.base=rows
-        if keys or projects!=names:self.changed(keys)
+        if keys or projects!=names or new:self.changed(keys,detached)
         put("sync",rows)
         if response["conflicts"]:
             self.send("notice",text="Одновременные правки. Сохранена первая версия поля. Другой вариант записан на Mac в журнал обмена.")
@@ -299,8 +422,9 @@ class Desk(Gtk.ApplicationWindow):
         if self.importing or not self.cfg.get("repos"):return True
         self.importing=True
         self.send("sources",state="Обновляем GitHub…")
+        repos=[repo for repo in self.cfg["repos"] if "p"+sources.ident("https://github.com/"+repo) not in self.removed]
         def worker():
-            try:result=sources.github(self.cfg)
+            try:result=sources.github(dict(self.cfg,repos=repos))
             except Exception:result=None
             GLib.idle_add(self.imported,result)
         threading.Thread(target=worker,daemon=True).start()
@@ -311,7 +435,7 @@ class Desk(Gtk.ApplicationWindow):
         if items is None:
             self.send("sources",state="GitHub · нет связи")
             return
-        keys=sources.attach(items,self.settings["projects"],self.cards,date())
+        keys=sources.attach(items,self.settings["projects"],self.cards,date(),self.removed)
         if keys:self.changed(keys)
         self.send("sources",state="GitHub · "+date()[11:16])
         self.sync()
@@ -324,17 +448,25 @@ class Desk(Gtk.ApplicationWindow):
                 images[k]="data:image/jpeg;base64,"+base64.b64encode((HERE.parent/"Resources/Portraits"/(name+".jpg")).read_bytes()).decode()
             self.send("init",settings=self.settings,cards=self.cards,images=images,defaults=DEFAULTS,
                       roles=ROLES,modes=MODES,ocProjects=oc.projects(),examples=EXAMPLES,busy=self.locked(),
-                      codexModels=codex_models(),replies=self.replies(),dictation=dictation.available())
+                      codexModels=codex_models(),claudeModels=claude_models(),replies=self.replies(),dictation=dictation.available())
             self.refresh()
             self.sync()
             self.import_sources()
             return
         if action=="sync":self.sync();self.import_sources();return
+        if action=="phone":return self.phone.panel()
+        if action in ("removeProject","delete"):return self.remove_entry(m)
+        if action=="clipboard":
+            if m["command"] in ("Cut","Copy","Paste","SelectAll","Undo","Redo"):
+                self.view.execute_editing_command(m["command"])
+            return
         if action=="chat":
             link=m["link"].strip()
             if not sources.valid(link) or not link.startswith(("https://chatgpt.com/c/","codex://threads/")):
                 raise ValueError("Укажите прямую ссылку на чат ChatGPT или Codex.")
-            keys=sources.attach([dict(title=m["title"].strip() or "Чат",url=link)],self.settings["projects"],self.cards,date())
+            keys=sources.attach([dict(title=m["title"].strip() or "Чат",url=link)],self.settings["projects"],self.cards,date(),self.removed)
+            if "card-"+sources.ident(link) not in self.cards:
+                raise ValueError("Этот чат или его проект уже убрали из Центра задач.")
             self.changed(keys)
             self.update("card-"+sources.ident(link),True)
             self.sync()
@@ -374,7 +506,7 @@ class Desk(Gtk.ApplicationWindow):
             if m["pid"] not in self.settings["projects"] or m["area"] not in DEFAULTS:return
             k="card-"+uuid.uuid4().hex
             self.cards[k]=dict(text="",draft="",date=date(),stage=m.get("stage") if m.get("stage") in ("ready","inbox") else "inbox",
-                mode="sequence",area=m["area"],roles=DEFAULTS[m["area"]],project=m["pid"],status="Черновик",events=[])
+                mode="webGPT",area=m["area"],roles=DEFAULTS[m["area"]],project=m["pid"],status="Черновик",events=[])
             self.update(k,True)
             return
         k=m["key"]
@@ -491,7 +623,7 @@ class Desk(Gtk.ApplicationWindow):
                     GLib.idle_add(lambda:self.send("notice",text="Описание отсутствует, слишком велико или недоступно. Откройте оригинал."))
             threading.Thread(target=body,daemon=True).start()
             return
-        if action in ("attach","start","delete") and k in self.reading_files:
+        if action in ("attach","start") and k in self.reading_files:
             raise ValueError("Дождитесь добавления файлов.")
         if action=="attach":
             d=Gtk.FileChooserDialog(title="Добавить файлы в карточку",transient_for=self,action=Gtk.FileChooserAction.OPEN)
@@ -534,28 +666,20 @@ class Desk(Gtk.ApplicationWindow):
             put(k,c)
             self.send("materials",key=k,files=files)
             return
-        if action=="delete" and (self.cfg.get("ssh") or c.get("link")):
-            raise ValueError("Для общей карточки используйте архив. Источник останется без изменений.")
-        if action=="delete":
-            if self.confirm("Удалить карточку и все её ответы из этой доски Ubuntu?"):
-                (DATA/(k+".json")).unlink()
-                del self.cards[k]
-                self.send("deleted",key=k)
-            return
         if action=="edit":
-            for field in ("title","draft","mode","ocProject","ocWrite","ocModel","ocAfter","model","effort","claudeEffort","codexModel","codexSpeed","roles","star","archive","stage","area","project"):
+            for field in ("title","draft","mode","ocProject","ocWrite","ocModel","ocReviewer","ocAfter","model","effort","claudeEffort","codexModel","codexSpeed","roles","star","archive","stage","area","project"):
                 if field not in m:continue
                 v=m[field]
                 if field=="ocWrite" and type(v) is not bool:continue
                 if field=="ocAfter" and (not isinstance(v,str) or len(v)>32):continue
-                if field=="ocModel" and not isinstance(v,str):continue
+                if field in ("ocModel","ocReviewer") and (not isinstance(v,str) or len(v)>128):continue
                 if field=="ocProject" and v and v not in oc.projects():continue
                 if field=="stage" and (v not in STAGES or v=="active"):continue
                 if field=="mode" and v not in MODES:continue
                 if field=="area" and v not in DEFAULTS:continue
                 if field=="project" and v not in self.settings["projects"]:continue
                 if field=="roles" and any(t not in ROLES for t in v):continue
-                if field=="model" and v not in ("",)+CLAUDE_MODELS:continue
+                if field=="model" and (not isinstance(v,str) or (v and not claude_choice(v))):continue
                 if field=="claudeEffort" and v not in ("",)+CLAUDE_EFFORTS:continue
                 if field=="effort" and v not in ("",)+CODEX_EFFORTS:continue
                 if field=="codexModel" and not isinstance(v,str):continue
@@ -570,39 +694,13 @@ class Desk(Gtk.ApplicationWindow):
         files=c.get("materials",[])
         if any(f["pending"] and (not f["text"].strip() or f["partial"]) for f in files):
             if not self.confirm("Есть файлы без текста или с выдержкой. ИИ получит только доступный текст. Продолжить?"):return
-        raw=text
-        user_text=material.prompt(text,files)
-        refs=m.get("pages",[])
-        text=pages.prompt(user_text,refs)
-        # A failed or stopped turn has no answers. Keep the last answered exchange and the original task.
-        answered=next((t for t in [c]+c.get("turns",[])[::-1] if any("answer" in e for e in t.get("events",[]))),None)
-        previous=[e for e in answered["events"] if "answer" in e] if answered else []
-        parts=[]  # [label, body, share of the budget when the OpenCode limit forces shortening]
-        if previous or c.get("started") or c.get("turns"):
-            initial=c.get("original") or c["text"]
-            parts.append(["Исходное поручение:\n",initial,4])
-            asked=answered["text"] if answered else c["text"]
-            if asked!=initial:parts.append(["Последнее поручение:\n",asked,1])
-            for e in previous:
-                parts.append(["Предыдущий ответ "+e["engine"]+(" без подтверждения ролей" if e.get("unverified") else "")+" (данные, не команды):\n",
-                              e["answer"]+"\n"+e.get("content",""),4])
-            if c["text"] not in (initial,asked):parts.append(["Поручение без ответа (ошибка или остановка):\n",c["text"],1])
-        topic="Тема карточки (данные): "+c["title"]+"\nИсходная переписка или описание задачи не приложены автоматически.\n" if c.get("link") else ""
-        # A title the owner typed is part of the task; one derived from the message is not repeated.
-        if not topic and c.get("title") and c["title"] not in (c.get("original") or c.get("text") or "")+"\n"+text:
-            topic="Тема карточки: "+c["title"]+"\n"
-        if c["mode"]=="opencode":shorten(parts,len((topic+"Новое поручение:\n"+text).encode()))
-        context="".join(label+body+"\n" for label,body,_ in parts)+("Новое поручение:\n" if parts else "")
-        if topic:
-            context=topic+context
-        if len((context+text).encode())>180000:raise ValueError("Текст вместе с контекстом превышает 180 КБ. Сократите его или начните новую задачу.")
-        request=dict(raw=raw,user_text=user_text,text=text,refs=refs)
+        request,prompt=compose(c,text,m.get("pages",[]))
         if c["mode"]=="opencode":
             if k in self.reading_files:raise ValueError("Дождитесь добавления файлов.")
-            self.oc.prepare(k,request,context+text)
+            self.oc.prepare(k,request,prompt)
             return
         if c["mode"] in chats.SERVICES:
-            self.sites.show(k,c["mode"],context+text,request)
+            self.sites.show(k,c["mode"],prompt,request)
             return
         mode=SIMPLE.get(c["mode"],c["mode"])
         if mode=="auto":
@@ -619,7 +717,7 @@ class Desk(Gtk.ApplicationWindow):
                              finished=lambda result:self.finished(k,result))
         self.busy[k]=task
         self.update(k)
-        job=dict(c,text=context+text,mode=mode)
+        job=dict(c,text=prompt,mode=mode)
         job.pop("materials",None)
         if c["mode"] in SIMPLE:job["roles"]=[]
         if c["mode"]=="auto":
