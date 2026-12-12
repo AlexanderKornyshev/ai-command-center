@@ -154,6 +154,10 @@ struct Card: Identifiable, Codable, Equatable {
     var title: String
     var sharedUbuntuAnswer: String?
     var ubuntuJob: UbuntuJob?
+    var ubuntuPlan: UbuntuPlan?
+    var ubuntuSource: UbuntuScope?
+    var ubuntuParent: String?
+    var ubuntuProject: String?
     var chatRoute: CardChatRoute?
     var pendingWebsiteQuestions: [String:String]?
     var websiteAnswerDrafts: [String:String]?

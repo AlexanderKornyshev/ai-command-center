@@ -2,6 +2,30 @@
 
 The Ubuntu and macOS clients use the existing Computer Together controller on Ubuntu. Job Manager owns the queue and checks the independent review before starting the next approved write. The Mac app uses the existing trusted SSH alias `ubuntu-cable` and sends only the text shown in the preview. Provider keys stay on Ubuntu.
 
+## Development projects
+
+The Ubuntu desktop reads the Computer Together registry at `~/.config/dev-mcp/projects.toml`. A project needs a local Git checkout, a GitHub `repo` and a `default_branch`. After changing the registry, reload the controller when idle and reopen the desktop. The Ubuntu tile «Разработка» opens project search, including boards with no cards. The sidebar direction filters the current board. Optional `project_labels` in the Ubuntu `sources.json` map project identifiers to local display names.
+
+Mac and Android get the OpenCode list from Ubuntu. Confirm the repository and base branch in the write preview. The controller checks readiness before dispatch. Removing a board keeps the Git repository and registry intact. Issue import remains limited to the configured sources.
+
+## Working in the Ubuntu card
+
+- **Чат** — expand «Файлы, изменения и проверки» on a completed write. The client matches the GitHub commit tree against the saved review. CI is displayed separately for that exact SHA. Click a line number to draft a comment. A failing check can prepare a draft using its name and a limited excerpt from a failure annotation. Neither action submits the draft.
+- **Задание** — prepare a plan, check the project revision and explicitly approve it. A saved draft blocks OpenCode writes until approval or removal. Approved text accompanies subsequent messages. For writes, the client checks the selected base before submission and confirmation. A base branch can still move in the interval before execution. Only Job Manager's native accepted predecessor selects an exact prior commit for execution.
+- **@** at the start of a word in the development composer opens a tracked-file picker. The same action is available in «Задание». Pick a UTF-8 text file and a line range. Check the selected content before sending it. The picker excludes hidden paths, symlinks, submodules, large files and common credential patterns. These filters cannot identify every secret. Project files come from GitHub at a fixed revision. Local uncommitted changes are excluded.
+- **История** — prepare a separate draft from a write receipt. A matching ACCEPT with an available next step uses Job Manager's existing chain. Other receipts offer a read-only draft about the current project. Review the action, destination and prompt before confirming.
+- **Файл** — view available GitHub Actions artifacts for the reviewed SHA. PNG files are read in memory, without extracting or running a project. The viewer accepts same-repository artifacts up to 8 MiB, showing up to eight images within 6 MiB. Compare two files in a single artifact. Repositories need to produce their own screenshots.
+
+The desktop requires authenticated GitHub CLI read access for these actions. Missing checks or unavailable screenshots remain unknown. The first 100 changed files and a bounded subset of patches are shown. GitHub retains the full changes.
+
+## Development on Mac and Android
+
+Update the Ubuntu client first. Use «Разработка» in the OpenCode panel on Mac or in the card header on Android. Type `@` into an empty message to select a file directly. Select the repository and access mode before checking a plan or inserting lines. A new request includes the selected text and its source revision. Shorten large selections to fit the 6,000 byte OpenCode request limit including the plan and history.
+
+The Mac client stores the plan in its own card. «Показать также результаты с Ubuntu» looks up the shared card ID over SSH. Android uses the paired Ubuntu desktop and stores the plan on that desktop. A change to the plan invalidates the previous preview. File and review lookups use Ubuntu's registered repositories. No GitHub credentials are copied to the phone.
+
+Open a completed revision to review files, see CI or compare screenshots. A continuation creates a new draft. Choose write access to use an eligible ACCEPT as the starting point. Check the preview and confirm explicitly. A read-only draft references the older commit while examining the current project.
+
 ## Build and check
 
 For a fresh Ubuntu install, run `Ubuntu/build.sh` with Swift available, then `Ubuntu/install.sh` as the desktop user. The installer refuses to overwrite an existing installation. The desktop requires Python 3.11 or newer with GTK 3 and WebKit2 4.1 bindings. Offline dictation is optional. After building, run `python3 -B -m unittest discover -s Ubuntu`. The OpenCode tests use fixtures and do not require an account.

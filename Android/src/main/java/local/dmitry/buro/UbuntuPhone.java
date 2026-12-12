@@ -110,8 +110,11 @@ final class UbuntuPhone {
         Request.Builder builder=new Request.Builder().url("https://"+host+":47861/api"+path);
         if (token!=null) builder.header("Authorization","Bearer "+token);
         if (body!=null) builder.post(RequestBody.create(body.toString(),MediaType.get("application/json")));
-        try (var response=http.newCall(builder.build()).execute()) {
-            if (response.body()==null || response.body().contentLength()>2*1024*1024) throw new java.io.IOException();
+        boolean development=path.endsWith("/development");
+        if (development) http=http.newBuilder().readTimeout(62,TimeUnit.SECONDS).callTimeout(65,TimeUnit.SECONDS).build();
+        var call = http.newCall(builder.build());
+        try (var response=call.execute()) {
+            if (response.body()==null || response.body().contentLength()>(development ? 10 : 2)*1024*1024) throw new java.io.IOException();
             return new JSONObject().put("status",response.code()).put("data",new JSONObject(response.body().string()));
         }
     }
@@ -172,7 +175,7 @@ final class UbuntuPhone {
                 }
                 String path=message.getString("path");
                 boolean post=message.getString("method").equals("POST");
-                if (!kind.equals("api") || !path.matches(post ? "/cards(/card-[A-Za-z0-9_-]+/(preview|start))?" : "/(board|cards/card-[A-Za-z0-9_-]+)"))
+                if (!kind.equals("api") || !path.matches(post ? "/cards(/card-[A-Za-z0-9_-]+/(preview|start|plan|development))?" : "/(board|cards/card-[A-Za-z0-9_-]+)"))
                     throw new IllegalArgumentException();
                 reply.post(id,request(client,hosts.getString(selected),saved.getString("token"),path,post ? message.getJSONObject("body") : null));
             } catch (Exception e) { error(id,NO_LINK); }

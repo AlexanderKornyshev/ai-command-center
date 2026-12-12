@@ -1,11 +1,26 @@
 import unittest
 import sys
 from pathlib import Path
-from sources import attach,apply,snapshot,ident,valid
+from sources import add_development_projects,attach,apply,snapshot,ident,valid
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'Resources'))
 from exchange import merge
 
 class Sources(unittest.TestCase):
+    def test_registered_boards_survive_sync_and_issue_import(self):
+        projects,cards={},{}
+        registry={'example':dict(repo='user/example')}
+        self.assertEqual(add_development_projects(projects,registry,set()),1)
+        key=ident('https://github.com/user/example')
+        self.assertEqual(projects,{key:'example'})
+        self.assertEqual(snapshot(projects,cards),{'p'+key:dict(name='example')})
+        attach([dict(url='https://github.com/user/example/issues/42',title='Task')],projects,cards,'')
+        self.assertEqual(next(iter(cards.values()))['project'],key)
+        projects[key]='Renamed'
+        self.assertEqual(add_development_projects(projects,registry,set()),0)
+        self.assertEqual(projects,{key:'Renamed'})
+        self.assertEqual(add_development_projects({},registry,{'p'+key}),0)
+        self.assertEqual(add_development_projects({'manual':'Example'},registry,set()),0)
+
     def test_link(self):
         self.assertTrue(valid('https://github.com/user/project/issues/1'))
         self.assertFalse(valid('https://github.com.example.com/user/project/issues/1'))

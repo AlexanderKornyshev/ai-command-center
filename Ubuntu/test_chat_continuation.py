@@ -1,8 +1,24 @@
 import unittest
 from unittest.mock import Mock
-from desk import Desk, continuation_parts, shorten
+from desk import Desk, continuation_parts, shorten, compose
+from development import excerpt
 
 class ChatContinuation(unittest.TestCase):
+    def test_pinned_plan_and_selected_lines_survive_history_compaction(self):
+        base=dict(project='example',repo='owner/example',base='main',sha='a'*40,after='')
+        c=dict(self.card,workPlan=dict(text='Согласованное требование',scope=base),
+               materials=[excerpt(base,'note.md','first\nsecond\nthird',2,2)],
+               original='о'*30000)
+        req,prompt=compose(c,'Доработай',[])
+        self.assertIn('Согласованное требование',prompt)
+        self.assertIn('second',prompt)
+        self.assertNotIn('third',prompt)
+        self.assertGreater(req['omitted'],0)
+        self.assertLessEqual(len(prompt.encode()),6000)
+        Desk.record(None,c,**req)
+        self.assertFalse(c['materials'][0]['pending'])
+        self.assertIn('Согласованное требование',c['text'])
+
     def setUp(self):
         self.card = dict(original="Исходная задача", mode="opencode", title="Учебная карточка",
                          stage="review", draft="Доработай файл", text="Проверь",

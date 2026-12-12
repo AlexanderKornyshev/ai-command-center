@@ -238,3 +238,13 @@ button:disabled { opacity: 0.5; }
 #board-note { min-width:0; overflow-wrap:anywhere; }
 .task-preview, .task-title { overflow-wrap:anywhere; }
 html[data-theme="light"] .issue { color:#a23513; }
+#dev-content{overflow-wrap:anywhere}
+#dev-content details{margin:12px 0}
+#dev-content summary{padding:10px 0;font-weight:600}
+#dev-content img,#dev-content textarea{width:100%;height:auto}
+#dev-content textarea{min-height:120px}
+#dev-content button{white-space:normal;overflow-wrap:anywhere;text-align:left}
+#dev-actions{font-size:13px;margin-left:auto;white-space:nowrap;padding-inline:10px}
+#card .bar-line:has(#dev-actions:not([hidden])) {flex-wrap:wrap;gap:6px}
+#card .bar-line:has(#dev-actions:not([hidden])) #card-agent {flex-basis:95px;overflow-wrap:normal}
+#dev-content a{color:var(--pine)}

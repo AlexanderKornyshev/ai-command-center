@@ -1,7 +1,7 @@
 'use strict';
 // Direct Android transport. Only the native Activity sees the pairing key.
 window.UbuntuPhone = (() => {
-    const pending = new Map(), drafts = new Map();
+    const pending = new Map(), drafts = new Map(), sourceScopes = new Map();
     const names = {'chief-reviewer':'Ведущий','project-scout':'Анализ проекта','code-builder':'Разработка',
         'independent-qa':'Независимая проверка','research-analyst':'Исследование','fact-checker':'Проверка фактов',
         'release-auditor':'Аудит выпуска'};
@@ -13,7 +13,7 @@ window.UbuntuPhone = (() => {
         return new Promise((resolve,reject)=>{
             if (!port) return reject(new Error('Канал Android ещё не готов.'));
             const id=crypto.randomUUID();
-            const timer=setTimeout(()=>{pending.delete(id);reject(new Error('Ubuntu не ответила. Обновите карточку.'))},20000);
+            const timer=setTimeout(()=>{pending.delete(id);reject(new Error('Ubuntu не ответила. Обновите карточку.'))},values.path?.endsWith('/development')?70000:20000);
             pending.set(id,value=>{
                 clearTimeout(timer);
                 if (value.error) reject(new Error(value.error)); else resolve(value);
@@ -30,7 +30,7 @@ window.UbuntuPhone = (() => {
         config=value;paired=value.paired;
         clearTimeout(state.poll);state.generation=(state.generation||0)+1;
         if (!paired) {
-            state.card=null;state.board=null;state.cardID='';drafts.clear();
+            state.card=null;state.board=null;state.cardID='';drafts.clear();sourceScopes.clear();
             node('thread').replaceChildren();node('stages').replaceChildren();
             node('input').value='';node('report').replaceChildren();
             node('phone-modal').close();screen('pairing');return;
@@ -124,7 +124,16 @@ window.UbuntuPhone = (() => {
         node('board-refresh').insertAdjacentHTML('beforebegin','<button class="solid" id="create-phone" disabled>＋ Задача</button>');
         node('create-phone').onclick=create;
         node('board').querySelector('header').insertAdjacentHTML('beforeend','<div id="monitor"></div>');
-        node('input').placeholder='Поручение для OpenCode';
+        node('input').placeholder='Поручение · @ для файла';
+        node('card-stage').insertAdjacentHTML('afterend','<button class="ghost" hidden id="dev-actions">Разработка</button>');
+        node('dev-actions').onclick=developmentMenu;
+        node('input').addEventListener('input',()=>{
+            const i=node('input');
+            if(!i.value.trim()) sourceScopes.delete(state.cardID);
+            if(i.value==='@'&&state.card?.development&&node('target').value){
+                i.value='';developmentMenu(true);
+            }
+        });
         node('input').addEventListener('input',()=>{if(state.cardID)drafts.set(state.cardID,node('input').value)});
         node('thread').insertAdjacentHTML('afterend','<div id="report" hidden></div>');
         node('input').insertAdjacentHTML('beforebegin','<details id="settings"><summary id="mode-label"></summary>'+
@@ -158,6 +167,7 @@ window.UbuntuPhone = (() => {
     }
     function open(id) {
         lastOptions='';lastProof='';state.atBottom=true;
+        node('dev-actions').hidden=true;
         node('settings').open=false;
         node('input').value=drafts.get(id)||'';grow();
         node('input').hidden=true;node('settings').hidden=true;
@@ -224,8 +234,14 @@ window.UbuntuPhone = (() => {
         Object.entries(p.reports||{}).forEach(([name,body])=>role(name,name,'','',body));
     }
     function card(c,previous){
+        node('dev-actions').hidden=!c.development;
+        node('dev-actions').textContent=c.workPlan?.scope?'План ✓ · Ещё':'Разработка';
         const list=node('messages');
-        node('card-meta').textContent=c.status||'Ubuntu';
+        const agent=node('card-agent');
+        if(c.development&&agent.lastChild?.nodeType===Node.TEXT_NODE){
+            agent.lastChild.textContent=c.agent?.toLowerCase()==='opencode'?'OpenCode':c.agent||'Ubuntu';
+        }
+        node('card-meta').textContent=[c.development?c.area:'',c.status||'Ubuntu'].filter(Boolean).join(' · ');
         node('stop').hidden=true;
         node('input').hidden=node('send').hidden=node('settings').hidden=!c.canStart;
         node('send').textContent='Проверить задание';
@@ -245,6 +261,166 @@ window.UbuntuPhone = (() => {
         report(c.proof);
         if(bottom||!previous)list.scrollTop=list.scrollHeight;
     }
+    function developmentMenu(direct=false){
+        if(!state.card?.development||state.card.id!==state.cardID)return;
+        const c=state.card,id=state.cardID,project=node('target').value||c.defaultProject;
+        const after=node('access').value==='write'?c.after||'':'';
+        const dialog=node('phone-modal');
+        const el=(tag,text='',cls='')=>{
+            const x=document.createElement(tag);x.textContent=text;x.className=cls;return x;
+        };
+        function panel(title){
+            modal(title,'<div id="dev-content"></div>');
+            return node('dev-content');
+        }
+        const alive=box=>dialog.open&&box.isConnected&&state.cardID===id;
+        function button(label,fn,primary=false){
+            const b=el('button',label,'wide route '+(primary?'solid':'ghost'));
+            b.onclick=async()=>{
+                if(state.cardID!==id||b.disabled)return;
+                b.disabled=true;
+                try{await fn()}
+                catch(e){if(dialog.open&&state.cardID===id){
+                    node('popup-error').hidden=false;node('popup-error').textContent=e.message;
+                }}
+                finally{b.disabled=false}
+            };
+            return b;
+        }
+        async function lookup(box,op,extra={}){
+            const status=el('p','Читаем GitHub…','note');box.append(status);
+            try{
+                const r=await request('/cards/'+id+'/development',{method:'POST',body:{op,project,after,...extra}});
+                return alive(box)?r:null;
+            }finally{status.remove()}
+        }
+        function append(text,source){
+            if(!state.card?.canStart)throw new Error('Проверьте доступность карточки.');
+            if(source){
+                const old=sourceScopes.get(id);
+                if(old&&(old.project!==source.project||old.sha!==source.sha))throw new Error('Выберите ту же версию или очистите черновик.');
+                sourceScopes.set(id,source);
+            }
+            const input=node('input');input.value+=(input.value.trim()?'\n\n':'')+text;
+            drafts.set(id,input.value);dialog.close();grow();input.focus();
+        }
+        function plan(){
+            const box=panel('План работы'),t=el('textarea'),controls=el('div');
+            t.rows=7;t.value=c.workPlan?.text||'';
+            t.placeholder='Цель, шаги и критерии приёмки';
+            if(c.workPlan?.scope)box.append(el('p','Согласовано · '+c.workPlan.scope.project+' · '+c.workPlan.scope.sha.slice(0,12)));
+            async function save(text,scope=null){
+                const result=await request('/cards/'+id+'/plan',{method:'POST',
+                    body:{project,text,scope,previous:c.workPlan||null}});
+                if(alive(box)){dialog.close();renderCard(result.card)}
+            }
+            t.oninput=()=>controls.replaceChildren();
+            box.append(t,el('p','План хранится в карточке на Ubuntu. Черновик приостанавливает правки. Согласованный текст войдёт в следующие сообщения.','note'),
+                button('Сохранить черновик',()=>{if(!t.value.trim())throw new Error('Введите план.');return save(t.value)}),
+                button('Сверить версию',async()=>{
+                    const text=t.value.trim();if(!text)throw new Error('Введите план.');
+                    const result=await lookup(box,'scope');
+                    if(!result||text!==t.value.trim())return;
+                    const s=result.scope;
+                    controls.replaceChildren(el('p',s.repo+' · '+(s.after?'после ACCEPT':s.base)+' · '+s.sha),
+                        button('Согласовать план',()=>save(text,s),true));
+                }),controls);
+            if(c.workPlan)box.append(button('Убрать план',()=>save('')));
+        }
+        async function files(query=''){
+            const box=panel('Файл проекта');
+            const r=await lookup(box,'files',{query});if(!r)return;
+            const q=el('input'),list=el('div');q.type='search';q.placeholder='Название или путь';q.value=query;
+            q.oninput=()=>{
+                const hits=r.files.filter(x=>x.toLowerCase().includes(q.value.toLowerCase()));
+                list.replaceChildren(...hits.slice(0,80).map(path=>button(path,async()=>{
+                    const file=await lookup(box,'file',{path,scope:r.scope});if(!file)return;
+                    const v=panel(path),a=el('input'),b=el('input'),pre=el('pre'),lines=file.text.match(/[^\n]*\n|[^\n]+$/g)||[];
+                    for(const n of [a,b]){n.type='number';n.min=1;n.max=lines.length}
+                    a.value=1;b.value=Math.min(lines.length,30);
+                    const sample=()=>{
+                        const valid=a.valueAsNumber<=b.valueAsNumber&&a.validity.valid&&b.validity.valid;
+                        pre.textContent=valid?lines.slice(a.valueAsNumber-1,b.valueAsNumber).join(''):'';
+                    };
+                    a.oninput=b.oninput=sample;sample();
+                    v.append(el('p',file.scope.project+' · '+file.scope.sha.slice(0,12)+' · строк '+lines.length),
+                        el('small','Первая строка'),a,el('small','Последняя строка'),b,pre,
+                        button('Вставить в черновик',()=>{
+                            if(!pre.textContent.trim()||new TextEncoder().encode(pre.textContent).length>6000)
+                                throw new Error('Выберите непустой фрагмент до 6 000 байт.');
+                            append('Материал · '+path+' · '+a.value+'–'+b.value+' · '+file.scope.sha+'\n'+pre.textContent,file.scope);
+                        },true));
+                })));
+                if(!hits.length)list.append(el('p','Нет совпадений.'));
+                if(hits.length>80)list.append(el('p','Первые 80 из '+hits.length+'. Уточните поиск.','note'));
+            };
+            q.oninput();box.append(q);
+            if(r.partial)box.append(button('Уточнить поиск в репозитории',()=>files(q.value)));
+            box.append(list);
+        }
+        async function inspect(p){
+            const box=panel('Изменения и проверки'),r=await lookup(box,'review',p);
+            if(!r)return;
+            const ci={failure:'ошибка',success:'пройдено',partial:'с пропусками',pending:'выполняются',unknown:'нет полных данных'};
+            box.append(el('p',p.commit.slice(0,12)+' · QA '+p.verdict+' · CI '+ci[r.ci.state]));
+            if(r.head!==r.sha)box.append(el('p',r.head?'Ветка изменилась после ревью.':'Текущая версия не подтверждена.','issue'));
+            if(r.pr){
+                const link=el('a','PR #'+r.pr.number+' · '+r.pr.state);
+                link.href='https://github.com/'+r.repo+'/pull/'+r.pr.number;
+                box.append(link);
+            }
+            if(r.truncated)box.append(el('p','Показано до 100 файлов. Полный список доступен на GitHub.','note'));
+            for(const test of r.ci.items)box.append(el('p',test.name+' · '+test.state,'note'));
+            if(r.ci.failed.length&&c.canStart)box.append(button('Разобрать ошибки в черновике',()=>append(
+                'Разбери ошибки CI для '+p.commit+'\n'+[...r.ci.failed,...r.ci.items.flatMap(x=>x.notes||[])].join('\n'))));
+            for(const f of r.files){
+                const item=el('details');item.append(el('summary',f.path+'  +'+f.added+' −'+f.deleted),
+                    el('pre',f.patch||'Содержимое недоступно или скрыто.'));
+                if(c.canStart)item.append(button('Замечание к файлу',()=>append(f.path+' · '+p.commit.slice(0,12)+'\n')));
+                box.append(item);
+            }
+        }
+        async function images(p){
+            const box=panel('Снимки CI'),r=await lookup(box,'artifacts',p);if(!r)return;
+            if(!r.items.length)box.append(el('p','Нет доступных артефактов для этого коммита.'));
+            for(const item of r.items)box.append(button(item.name,async()=>{
+                const data=await lookup(box,'images',{...p,artifact:item.id});if(!data)return;
+                const view=panel('Сравнение снимков');
+                if(!data.images.length)view.append(el('p','В архиве нет подходящих PNG.'));
+                for(const im of data.images){
+                    const img=el('img');img.src=im.src;img.alt=im.name;
+                    view.append(el('p',im.name+' · '+im.width+' × '+im.height),img);
+                }
+            }));
+        }
+        async function fork(p){
+            const box=panel('Новая карточка'),r=await lookup(box,'continue',p);if(!r)return;
+            const board=state.board.projects.find(x=>x.name===p.project);
+            if(!board)throw new Error('На Ubuntu нет доски этого проекта.');
+            box.append(el('p',r.write?'Можно продолжить после ACCEPT от '+p.commit.slice(0,12)+'. Выберите «Правки» в новой карточке.':
+                'Доступно чтение текущей версии со ссылкой на предыдущую. Задание сейчас не запустится.'));
+            const requestID=crypto.randomUUID();
+            box.append(button('Создать черновик',async()=>{
+                const result=await request('/cards',{method:'POST',body:{requestID,fromCard:id,project:board.id,area:'Разработка',
+                    job:p.job,write:r.write,commit:r.commit,title:'Продолжение'}});
+                if(!alive(box))return;
+                drafts.set(result.id,(r.write?'Продолжи с принятой версии ':'Изучи текущую версию. Предыдущий коммит ')+p.commit+'. ');
+                dialog.close();await openCard(result.id);
+            },true));
+        }
+        const box=panel('Разработка');
+        if(c.canStart){
+            box.append(button('@ Файл проекта',()=>files()),button(c.workPlan?.scope?'Согласованный план':'План работы',plan));
+            if(direct===true)box.querySelector('button').click();
+        }
+        if(!c.revisions?.length)box.append(el('p','Здесь появятся проверенные изменения OpenCode.','note'));
+        for(const v of c.revisions||[]){
+            const p=v,row=el('details');
+            row.append(el('summary',v.project+' · '+v.commit.slice(0,10)+' · '+v.verdict),button('Файлы и проверки',()=>inspect(p)),
+                button('Снимки CI',()=>images(p)),button('Продолжить в новой карточке',()=>fork(p)));
+            box.append(row);
+        }
+    }
     async function preview() {
         const id=state.cardID,text=node('input').value.trim();
         if(!id||previewing||!state.card?.canStart)return;
@@ -252,7 +428,7 @@ window.UbuntuPhone = (() => {
         showIssue('');previewing=true;node('send').disabled=true;
         try {
             const p=await request('/cards/'+id+'/preview',{method:'POST',body:{text,write:node('access').value==='write',
-                model:node('model').value,reviewer:node('review-choice').value,project:node('target').value}});
+                model:node('model').value,reviewer:node('review-choice').value,project:node('target').value,source:sourceScopes.get(id)}});
             if(state.cardID!==id||node('input').value.trim()!==text)return;
             modal('Проверка задания','<p>'+escaped(p.project)+' · '+(p.repo?'Правки':'Только чтение')+'</p>'+
                 '<p class="note">'+escaped(p.model)+' · проверка '+escaped(p.qa)+'</p><pre>'+escaped(p.task)+'</pre>'+
@@ -266,7 +442,7 @@ window.UbuntuPhone = (() => {
                     try{
                         const response=await request('/cards/'+id+'/start',{method:'POST',body:{paid:true,token:p.token,
                             publish:p.repo,jev:!!node('jev')?.checked}});
-                        drafts.delete(id);
+                        drafts.delete(id);sourceScopes.delete(id);
                         if(state.cardID===id){node('input').value='';renderCard(response.card)}
                     }catch(error){
                         if(state.cardID===id){showIssue(error.message+' Проверьте результат перед новым запуском.');refresh()}

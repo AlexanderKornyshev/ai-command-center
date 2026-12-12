@@ -48,6 +48,30 @@ function resetFilters(){
  group=null;star=false;filter='all';$('search').value='';
 }
 function changeProject(p){flush();pid=p;resetFilters();pick(shown()[0]?.[0])}
+function projectLabel(name){
+ const label=S.projectLabels?.[name];
+ return typeof label==='string'&&label.trim()?label:name
+}
+function developmentProjects(boards,open){
+ const d=modal('Проекты разработки');
+ const search=node('input');search.type='text';search.placeholder='Название или репозиторий';
+ const list=node('div'),empty=node('p','muted','Проект не найден');
+ const rows=boards.map(([id,name])=>{
+  const label=projectLabel(name),b=navBtn('▱',label,()=>{d.close();open(id)},id===pid);
+  if(label!==name)b.append(node('small','',name));
+  b.title=name;list.append(b);return [b,(label+' '+name).toLowerCase()]
+ });
+ search.oninput=()=>{
+  const q=search.value.trim().toLowerCase();
+  for(const [b,t] of rows)b.hidden=!t.includes(q);
+  empty.hidden=rows.some(([b])=>!b.hidden)
+ };
+ search.onkeydown=e=>{
+  const visible=rows.filter(([b])=>!b.hidden);
+  if(e.key==='Enter'&&visible.length===1)visible[0][0].click()
+ };
+ empty.hidden=true;d.append(search,list,empty);search.focus()
+}
 function narrow(f,g){
  filter=f;group=g;
  if(!shown().some(([k])=>k===key))pick(shown()[0]?.[0]);else draw()
@@ -86,6 +110,7 @@ function ocPreview(x){
  d.append(node('b','accent',x.p.codex_project+' · Ubuntu · '+x.p.codex_model+' · ревью '+(x.qa||'claude-sonnet-5-5')),
  node('p','',write?'Команда изучит проект, изменит файлы в отдельной копии и проверит правки.'+(x.after?'':' За основу берётся ветка '+x.dest.base+' на GitHub, без локальных правок.'):'Команда изучит проект и проверит ответ. Файлы не изменятся.'),
  node('small','','Весь запрос · '+format(new TextEncoder().encode(x.p.codex_task).length)+' из 6 000 байт'),pre);
+ if(x.omitted)d.append(node('p','amber','История сокращена на '+format(x.omitted)+' байт. Проверьте текст выше.'));
  if(write){
   const permission=node('label','stat');
   permission.append(publish,node('span','','Разрешаю изменить файлы и автоматически опубликовать новую ветку в github.com/'+x.dest.repo+'. Публикация возможна и при замечаниях проверяющего. Слияния не будет.'));
@@ -158,7 +183,8 @@ function ocReceipt(parent,p,roles=false){
   const report=node('details');
   report.append(node('summary','accent','Проверка коммита '+p.commit.slice(0,10)+' · '+p.verdict),
    prose('Репозиторий — '+p.repo+'\nВетка — '+p.branch+'\nКоммит — '+p.commit+'\nДерево — '+p.tree+'\nХеш сессии проверяющего — '+p.reviewer))
-  box.append(report)
+  box.append(report);
+  if(!roles)devReview(box,p)
  }else box.append(node('b','accent','Job Manager подтвердил завершение дочерних сессий · '+p.completed+' из '+p.children));
  box.append(node('p','muted','OpenCode · '+p.project+' · задание '+p.id));
  if(p.model&&p.qa)box.append(node('small','','Назначены '+p.model+' · ревью '+p.qa+' · основные вызовы Anthropic · '+(p.calls??'нет данных')));
@@ -174,7 +200,7 @@ function ocReceipt(parent,p,roles=false){
 
 function readingStamp(k){
  const c=S.cards[k];
- return c&&JSON.stringify([c.draft,c.mode,c.ocProject,c.ocWrite,c.ocModel,c.ocReviewer,c.ocAfter,c.codexModel,c.model,c.roles,c.effort,c.materials,c.archive,c.title,c.area,c.project,c.started])
+ return c&&JSON.stringify([c.draft,c.mode,c.ocProject,c.ocWrite,c.ocModel,c.ocReviewer,c.ocAfter,c.codexModel,c.model,c.roles,c.effort,c.materials,c.workPlan,c.archive,c.title,c.area,c.project,c.started])
 }
 function submitMessage(k){
  flush();
@@ -349,7 +375,7 @@ document.addEventListener('scroll',e=>{if(e.target!==$('contextMenu'))closeMenu(
 function draw(){
  closeMenu();
  const list=projectCards(),items=list.filter(([,c])=>!c.archive),nav=$('nav');
- $('project').textContent=S.settings.projects[pid]||'Создайте проект';$('project').title=pid?'Переименовать проект':'Новый проект';
+ $('project').textContent=projectLabel(S.settings.projects[pid])||'Создайте проект';$('project').title=pid?'Переименовать проект':'Новый проект';
  $('project').dataset.project=pid;$('create').textContent=pid?'＋ Новая задача':'＋ Новый проект';
  $('counts').textContent='Направлений  2     /     Ролей  7     /     Задач  '+items.length;
  $('starred').textContent=star?'★':'☆';$('starred').classList.toggle('on',star);
@@ -365,8 +391,11 @@ const now=Object.entries(S.cards).filter(([k])=>S.busy.includes(k));
   }
  }
  nav.append(projects);
- for(const [id,t] of Object.entries(S.settings.projects)){
-  const item=navBtn('▱',t,()=>changeProject(id),pid===id);item.dataset.project=id;nav.append(item)
+ const boards=Object.entries(S.settings.projects);
+ const registered=boards.filter(([,name])=>S.ocProjects.includes(name))
+   .sort((a,b)=>projectLabel(a[1]).localeCompare(projectLabel(b[1]),'ru'));
+ for(const [id,t] of boards){
+  const item=navBtn('▱',projectLabel(t),()=>changeProject(id),pid===id);item.title=t;item.dataset.project=id;nav.append(item)
  }
  nav.append(navBtn('＋','Добавить чат',addChat),caption('В проекте'),navBtn('⊞','Все задачи',()=>{resetFilters();narrow('all',null)},filter==='all'&&!group,items.length),
   navBtn('◎','На проверке',()=>narrow('review',null),filter==='review',items.filter(([,c])=>c.stage==='review').length),caption('Направления'));
@@ -389,9 +418,10 @@ const now=Object.entries(S.cards).filter(([k])=>S.busy.includes(k));
   };
   const side=btn('',choose,'nav '+style(a)+(group===a?' selected':''));side.append(avatar(a),node('span','',a));nav.append(side);
   const pool=elsewhere.length?elsewhere:items.filter(([,c])=>c.area===a),busy=pool.filter(([k])=>S.busy.includes(k)).length;
-  const team=btn('',choose,'team '+style(a)+(group===a?' selected':''));
+  const picker=a===DEV&&registered.length>0;
+  const team=btn('',picker?()=>developmentProjects(registered,open):choose,'team '+style(a)+(group===a?' selected':''));
   team.append(row(avatar(a),node('span','grow'),node('span','pill',busy?'● Запусков '+busy:'Нет запусков')),node('strong','',a),
-    row(node('small','grow cut sub',a===DEV?'Код и проверка качества':projects.length===1?'Открыть '+S.settings.projects[projects[0]]:projects.length?'Выбрать проект':'Тексты и проверка'),node('small','','Задач  '+pool.length)));
+    row(node('small','grow cut sub',picker?'Выбрать проект · '+registered.length:a===DEV?'Код и проверка качества':projects.length===1?'Открыть '+S.settings.projects[projects[0]]:projects.length?'Выбрать проект':'Тексты и проверка'),node('small','','Задач  '+pool.length)));
   $('teams').append(team)
  }
  const board=$('board'),scroll={};for(const p of board.querySelectorAll('.pile'))scroll[p.id]=p.scrollTop;
@@ -555,6 +585,7 @@ function makeEditor(text,placeholder){
  input.setAttribute('aria-label',placeholder);input.dataset.placeholder=placeholder;
  Object.defineProperty(input,'value',{get:()=>editorText(input),set:t=>{input.replaceChildren();renderDraft(input,t)}});
  input.value=text;
+ input.addEventListener('keydown',devMention);
  input.onclick=e=>{
   const a=e.target.closest('a.inlineLink');
   if(a){e.preventDefault();post('web',{url:a.href})}
@@ -602,6 +633,10 @@ function materialBox(f){
  ta.style.cssText='width:100%;height:27vh;padding:10px';ta.value=f.text;
  ta.placeholder='Добавьте описание или выдержку для ИИ';
  const send=(action,data={})=>post(action,{key:k,id:f.id,...data});
+ if(f.source){
+  d.append(file,info,node('pre','devSnippet',f.text),btn('Убрать из карточки',()=>{d.close();send('removeMaterial')},'danger'));
+  return
+ }
  const links=node('div');links.style.cssText='overflow:auto;max-height:50px';
  function preview(){links.replaceChildren();linkify(links,ta.value,true)}
  ta.oninput=preview;preview();
@@ -677,8 +712,12 @@ function content(c){
   if(!el.childNodes.length){
    el.append(node('div','empty','Напишите поручение внизу или добавьте текст из файла. Можно начать с примера.'))
   }
- }else if(tab===1)el.append(prose(c.original||c.text||c.draft||'Поручение ещё не задано.'));
+ }else if(tab===1){
+  devPlan(c,el);
+  el.append(prose(c.original||c.text||c.draft||'Поручение ещё не задано.'))
+ }
  else if(tab===2){
+  for(const t of allTurns(c).reverse())for(const e of answers(t))if(e.ocProof?.commit)devImages(el,e.ocProof);
   for(const t of allTurns(c).reverse())if(file(t))el.append(row(node('small','grow',t.date),btn('Сохранить версию…',()=>post('save',{text:file(t)}))),node('pre','',file(t)));
   if(!el.childNodes.length)el.append(prose('В списке «Режим» выберите «Новая версия файла · Codex → Claude Code». Здесь появится полный текст от Codex. Перед сохранением прочитайте рецензию Claude в чате.'))
  }else if(tab===3){
@@ -699,6 +738,11 @@ function content(c){
     const x=node('div','stat'),time=e.at?new Date(e.at*1000).toLocaleTimeString('ru-RU'):'';
     x.append(node('div','', [time,e.engine,e.kind,S.roles[e.role]?.[0]].filter(Boolean).join(' · ')),node('small','',e.task||e.session||''));
     if(e.metrics?.input!=null)x.append(node('p','muted','Вход '+format(e.metrics.input)+' · выход '+format(e.metrics.output)));
+    if(e.ocProof?.commit){
+     const p=e.ocProof;
+     x.append(node('p','',p.project+' · '+p.commit.slice(0,12)+' · '+p.verdict));
+     if(devCanEdit())x.append(btn('Продолжить в новой карточке',()=>devContinue(p),'bare accent'))
+    }
     el.append(x)
    }
   }
@@ -835,7 +879,7 @@ function modeControls(c,foot){
  const config=row(label,mode);config.classList.add('answerControls');foot.append(config);
  if(current==='opencode'){
   const access=select({read:'Только чтение',write:'Изменить файлы'},c.ocWrite===true?'write':'read',
-   v=>{edit({ocAfter:'',ocWrite:v==='write',ocModel:v==='write'&&c.ocModel==='gpt-6-luna'?'':c.ocModel||''});details()},'Действие OpenCode');
+   v=>{edit({ocAfter:v==='write'?(c.originJob||''):'',ocWrite:v==='write',ocModel:v==='write'&&c.ocModel==='gpt-6-luna'?'':c.ocModel||''});details()},'Действие OpenCode');
   access.id='ocAction';access.setAttribute('aria-label','Доступ OpenCode');config.append(row(node('span','fieldCaption','Доступ'),access));ocModels(c,foot);return
  }
  if(current.startsWith('web')){config.append(node('small','accent','Модель на сайте'));return}
@@ -1040,7 +1084,8 @@ function details(){
  const body=node('div');body.id='content';
  const foot=node('div','composer');
  el.append(top,t,nav,body,foot);content(c);
- const state=row(node('small','grow',c.status),node('small','',metrics(c)));
+ const planStatus=c.workPlan?.scope?' · С планом '+c.workPlan.scope.sha.slice(0,8):c.workPlan?.text?' · План на согласовании':'';
+ const state=row(node('small','grow',c.status+planStatus),node('small','',metrics(c)));
  state.lastChild.id='clock';foot.append(state);
  if(c.oc){ocPending(c,foot);return}
  if(live){
@@ -1053,6 +1098,8 @@ function details(){
  if(c.archive){foot.append(btn('Вернуть на доску',()=>{edit({archive:false});resetFilters();pick(key)}));return}
  const oc=c.mode==='opencode',simple=['simpleCodex','simpleClaude','simpleBoth','codex','claude','parallel','auto'].includes(c.mode),site=c.mode.startsWith('web');
  const input=makeEditor(c.draft||'',c.events.length?'Продолжить задачу или вставить ссылку…':'Напишите поручение или вставьте ссылку через Ctrl + V…');
+ if(c.area===DEV&&S.ocProjects.includes(c.ocProject||S.settings.projects[c.project]))
+  input.dataset.placeholder='Напишите поручение · @ для выбора файла проекта';
  const shortcuts=row(btn('＋ Файл',()=>{flush();post('attach')},'','Выберите один или несколько файлов любого типа'));
  const dictate=dictateButton();if(dictate)shortcuts.append(dictate);
  if(!c.events.length)shortcuts.append(btn('Пример',()=>appendText(S.examples[area])));
@@ -1085,7 +1132,7 @@ function details(){
  }
  if(c.mode==='rounds')note.textContent+=' Первым отвечает Claude Code, затем Codex проверяет ответ.';
  if(oc){
-  const choices={'':'Выберите проект…'};for(const id of S.ocProjects)choices[id]=id;
+  const choices={'':'Выберите проект…'};for(const id of S.ocProjects)choices[id]=projectLabel(id)===id?id:projectLabel(id)+' · '+id;
   const current=c.ocProject??S.settings.projects[c.project];
   const picker=select(choices,S.ocProjects.includes(current)?current:'',id=>{edit({ocProject:id,ocAfter:''});details()},'Проект Dev MCP');
   picker.id='ocProject';run.disabled=!picker.value||$('ocModel')?.dataset.ready!=='true';
@@ -1108,6 +1155,7 @@ function tick(){if(key&&S.busy.includes(key)&&$('clock'))$('clock').textContent=
 function theme(){document.documentElement.classList.toggle('light',S.settings.theme==='light')}
 function width(n){document.documentElement.style.setProperty('--width',Math.max(32,Math.min(n,52))+'%')}
 function receive(x){
+ if(x.event==='development'){devResult(x);return}
  if(x.event==='init'){
   S=x;pid=S.settings.projects[S.settings.project]?S.settings.project:Object.keys(S.settings.projects)[0]||'';theme();width(S.settings.width||44);
   const rows=shown();pick(rows.some(([k])=>k===S.settings.selected)?S.settings.selected:rows[0]?.[0]);renderLimits()

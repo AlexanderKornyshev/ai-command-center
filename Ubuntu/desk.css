@@ -13,6 +13,7 @@ button.on,.accent{color:var(--a)!important}.line{display:flex;align-items:center
 .caption{font-size:10px;font-weight:750;letter-spacing:1.15px;text-transform:uppercase;color:var(--muted);margin:18px 0 8px;justify-content:space-between}
 .caption button{padding:0 5px;background:none;border:none;color:var(--a);font-size:17px}
 #nav{flex:1;overflow:auto;min-height:245px}
+.nav[hidden]{display:none}
 .nav{display:flex;width:100%;align-items:center;gap:7px;font-size:13px;padding:8px;text-align:left;background:transparent;border-color:transparent}
 .nav.selected{background:var(--user);border-color:var(--line)}.nav i{font-style:normal;color:var(--a);font-size:17px}
 small,.muted{color:var(--muted)}small{font-size:12px}.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -184,3 +185,24 @@ main{container-type:inline-size}
 .contextMenu button:hover,.contextMenu button:focus-visible{background:var(--raised);outline:none}
 .contextMenu .danger{margin-top:5px;border-top:1px solid var(--line);color:#ff8585}
 .light .contextMenu .danger{color:#af263a}
+
+/* Development stays inside the card and its existing tabs. */
+.devBox{display:grid;min-width:0;gap:12px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.devBox input[type=search],.devText{width:100%;padding:10px}
+.devBox input[type=number]{width:85px;padding:7px}
+.devText{min-height:26vh;line-height:1.55;resize:vertical}
+.devPaths,.devSnippet{max-height:43vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.devPaths button{white-space:normal;overflow-wrap:anywhere}
+.devFold{margin:8px 0;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.devFold summary{padding:9px;cursor:pointer;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.devFold>div{padding:0 10px 10px;display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
+.devFold .devFold{margin:0}.devCI{border-radius:7px;padding:9px;background:var(--raised);font-size:13px}
+.devCI small{display:block;white-space:pre-wrap}
+pre.devDiff{padding:0;overflow:auto;max-height:45vh;tab-size:3;margin:0}
+.devDiff span{display:block;min-height:1.5em;padding:1px 5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.devDiff .added{background:#1da76a29}.devDiff .deleted{background:#e3505529}.devDiff .hunk{color:var(--a)}
+.devDiff i{display:inline-block;min-width:3.3em;padding-right:10px;color:var(--muted);text-align:right;font-style:normal;user-select:none}
+.devDiff i[role=button]{cursor:pointer}.devDiff i[role=button]:hover{color:var(--a);text-decoration:underline}
+.devPair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px}
+.devPair select,.devPair img,.devBox img{display:block;width:100%;max-width:100%;margin-bottom:6px}
+.devPair img{cursor:zoom-in}
