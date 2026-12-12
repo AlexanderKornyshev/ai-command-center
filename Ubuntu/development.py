@@ -219,7 +219,7 @@ def revisions(c,project=None):
 
 
 def remote(m,card=None):
-    """Stateless read over owner SSH or a paired phone. Never accept a raw repo, blob or job proof."""
+    """Reads via owner SSH or a paired phone. Only the owner desktop can request a PR."""
     op=m["op"]
     project=m["project"]
     if not isinstance(project,str) or project not in oc.projects():
@@ -241,6 +241,8 @@ def remote(m,card=None):
             raise ValueError("Не удалось прочитать карточку на Ubuntu.")
         if "c"+uid in removed or "p"+pid(c["project"]) in removed:return dict(revisions=[])
         return dict(revisions=revisions(c,project))
+    if op=="pull" and card is not None:
+        raise ValueError("Создать PR можно только в клиенте на компьютере.")
     if op in ("review","continue","images","artifacts","pull"):
         jid=m["job"]
         if not isinstance(jid,str) or not re.fullmatch("[a-f0-9]{32}",jid):

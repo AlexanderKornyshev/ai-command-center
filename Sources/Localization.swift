@@ -49,7 +49,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     fileprivate var table: [String:String] {
         switch self {
         case .ru: return [:]
-        case .en: return translationsEN
+        case .en: return translationsEN.merging(taskCenterEnglish) { _, updated in updated }
         case .zh: return translationsZH
         case .hi: return translationsHI
         case .es: return translationsES

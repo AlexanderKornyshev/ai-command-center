@@ -1,5 +1,11 @@
 # Changelog
 
+## Mac 0.7.31 (54)
+
+- Added Answer, Document, Code and Website shortcuts, a getting-started guide and Word export. Import the last completed ChatGPT or Claude reply from an explicitly opened website conversation.
+- Show a human-readable verdict and next action, estimate Anthropic usage from prior receipts, remember optional read-only consent per project and continue an accepted job in the same card. Writes still require explicit consent.
+- Search OpenCode history, open or reuse a PR for a reviewed branch with confirmation, follow background notifications to a card and restore deleted cards as new copies.
+
 ## Task Center updates · December 2026
 
 - Ubuntu statistics: period (7, 30, 90 days, all time) and all-projects filters, OpenCode call totals, and automatic archiving of «Готово» cards after a chosen number of days, as on the Mac.

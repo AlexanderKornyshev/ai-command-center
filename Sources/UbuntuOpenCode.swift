@@ -27,6 +27,47 @@ struct UbuntuSession: Codable, Equatable, Identifiable {
     var state: String
     let report: String?
 }
+enum OpenCodeVerdict {
+    static func title(_ code: String) -> String {
+        switch code {
+        case "ACCEPT": return L("Принято проверяющим") + " (ACCEPT)"
+        case "REPAIR": return L("Нужна доработка") + " (REPAIR)"
+        case "BLOCK": return L("Отклонено проверяющим") + " (BLOCK)"
+        default: return L("Нет вердикта")
+        }
+    }
+    static func hint(_ code: String) -> String {
+        switch code {
+        case "ACCEPT": return L("Нажмите «Создать PR» в разделе изменений. Дождитесь зелёного CI и проверьте результат перед слиянием на GitHub.")
+        case "REPAIR": return L("Откройте отчёт независимого проверяющего и поручите исправления. Ветку пока не сливайте.")
+        case "BLOCK": return L("Прочитайте причину в отчёте проверяющего. Ветку не сливайте, уточните задачу.")
+        default: return L("Откройте отчёты ролей и проверьте, сохранён ли коммит. Не запускайте копию задания.")
+        }
+    }
+}
+
+struct CallEstimate: Equatable {
+    let count, median, maximum: Int
+
+    init?(_ cards: [Card], for preview: UbuntuPreview) {
+        var seen = Set<String>(), calls: [Int] = []
+        for card in cards {
+            for event in card.activity {
+                guard let job = event.ubuntuReceipt, let id = job.id, job.state == "completed",
+                      let previous = job.preview, previous.params.codex_project == preview.params.codex_project,
+                      previous.write == preview.write, let proof = job.proof, proof.confirmed(previous),
+                      let n = proof.calls, n >= 0, seen.insert(id).inserted else { continue }
+                calls.append(n)
+            }
+        }
+        guard !calls.isEmpty else { return nil }
+        calls.sort()
+        count = calls.count
+        median = calls[count / 2]
+        maximum = calls[count - 1]
+    }
+}
+
 struct UbuntuProof: Codable, Equatable {
     let children, completed, calls: Int?
     let receipt, commit, tree, reviewer, verdict, branch, repo: String?
@@ -40,7 +81,7 @@ struct UbuntuProof: Codable, Equatable {
         return (children ?? 0) >= 2 && completed == children && receipt?.hasPrefix("codex_subagents:v1;s=VERIFIED;p=opencode;") == true
     }
     var title: String {
-        if let commit, let verdict { return "Проверка коммита \(commit.prefix(10)) · \(verdict)" }
+        if let commit, let verdict { return String(commit.prefix(10)) + " · " + OpenCodeVerdict.title(verdict) }
         return "Job Manager подтвердил завершение дочерних сессий · \(completed ?? 0) из \(children ?? 0)"
     }
 }
@@ -96,7 +137,7 @@ private struct UbuntuModels: Decodable {
     let steps: [Step]?
 }
 
-// Only a visible desktop card observes the controller. No wake-up path calls start or confirm.
+// The desk observes already-submitted jobs. No wake-up path calls start or confirm.
 @MainActor enum UbuntuCalls {
     static var busy = Set<UUID>()
 
@@ -215,6 +256,9 @@ struct UbuntuSessions: View {
                 Text(error + " Показаны последние известные сведения.").foregroundStyle(.orange).textSelection(.enabled)
             }
             if let proof = job.proof {
+                if let verdict = proof.verdict {
+                    Text(L("Что дальше") + " · " + OpenCodeVerdict.hint(verdict)).font(.callout)
+                }
                 DisclosureGroup(proof.title) {
                     if proof.commit != nil {
                         detail("Репозиторий",proof.repo)
@@ -325,6 +369,7 @@ struct UbuntuCardPanel: View {
             if !found.projects.contains(project) {
                 let initial = card.ubuntuProject ?? card.ubuntuPlan?.scope?.project ?? card.ubuntuSource?.project ?? projectName
                 project = found.projects.contains(initial) ? initial : ""
+                after = ""
             }
             resetModel()
         } catch { settings = nil; issue = error.localizedDescription }
@@ -402,6 +447,7 @@ struct UbuntuCardPanel: View {
                 UbuntuConsentView(preview:p,accept:{ jev in Task { await send(choice,jev:jev) } }).id(choice.id)
             }
         }
+        .environmentObject(store)
         .alert("Запросить отмену в Job Manager?",isPresented:Binding(get:{cancelJob != nil},set:{if !$0 {cancelJob = nil}}),presenting:cancelJob) { job in
             Button("Запросить отмену",role:.destructive) { perform("cancel",job) }
             Button("Назад",role:.cancel) {}
@@ -416,7 +462,7 @@ struct UbuntuCardPanel: View {
     private func pending(_ job: UbuntuJob) -> some View {
         VStack(alignment:.leading,spacing:10) {
             UbuntuSessions(job:job)
-            Text("Состояние обновляется, пока карточка открыта. Выполнение продолжается на Ubuntu.")
+            Text("Состояние обновляется, пока открыт Центр задач. Выполнение продолжается на Ubuntu.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button("Обновить") { perform("observe",job) }
@@ -433,6 +479,14 @@ struct UbuntuCardPanel: View {
             }
         }
     }
+    private var acceptedStep: UbuntuJob? {
+        guard settings?.chains == true, card.ubuntuJob == nil, !localBusy,
+              let job = card.visibleActivity.reversed().compactMap({ $0.ubuntuReceipt }).first,
+              let preview = job.preview, let proof = job.proof, job.state == "completed",
+              preview.write, proof.verdict == "ACCEPT", proof.confirmed(preview), ubuntuHex(job.id,32),
+              settings?.projects.contains(preview.params.codex_project) == true else { return nil }
+        return job
+    }
     private var history: some View {
         ForEach(Array(card.visibleActivity.reversed())) { entry in
             if let job = entry.ubuntuReceipt {
@@ -447,7 +501,10 @@ struct UbuntuCardPanel: View {
         VStack(alignment:.leading,spacing:6) {
             HStack {
                 if let settings {
-                    Picker("Репозиторий Ubuntu",selection:$project) {
+                    Picker("Репозиторий Ubuntu",selection:Binding(get:{ project },set:{ value in
+                        if value != project { after = "" }
+                        project = value
+                    })) {
                         Text("Выберите проект").tag("")
                         ForEach(settings.projects,id:\.self) { Text($0).tag($0) }
                     }
@@ -460,7 +517,20 @@ struct UbuntuCardPanel: View {
             Picker("Доступ",selection:$write) {
                 Text("Только чтение").tag(false)
                 Text("Правки в отдельной ветке").tag(true)
-            }.onChange(of:write) { _,active in after = active ? (card.ubuntuParent ?? "") : ""; resetModel() }
+            }.onChange(of:write) { _,active in
+                if !active { after = "" }
+                else if after.isEmpty { after = card.ubuntuParent ?? "" }
+                resetModel()
+            }
+            if let job = acceptedStep, let id = job.id, predecessor != id {
+                Button(L("Следующий шаг в этой карточке")) {
+                    guard let prior = job.preview, id == acceptedStep?.id else { return }
+                    project = prior.params.codex_project
+                    write = true
+                    after = id
+                    resetModel()
+                }
+            }
             Picker("Исполнитель",selection:$model) {
                 if models.isEmpty { Text("Нет доступных моделей").tag("") }
                 ForEach(models,id:\.self) { Text($0).tag($0) }
@@ -482,7 +552,7 @@ struct UbuntuCardPanel: View {
                         }
                     }.fixedSize()
                     TextField("ID предыдущего задания, если нужно",text:$after)
-                }.onChange(of:project) { _,_ in after = "" }
+                }
                 if !predecessor.isEmpty {
                     Text(ubuntuHex(predecessor,32) ? "Job Manager дождётся ACCEPT и начнёт с проверенного коммита." : "Укажите ID задания Ubuntu из 32 символов.").font(.caption)
                 }
@@ -512,20 +582,28 @@ private struct UbuntuConsentView: View {
     let accept: (Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     @ViewState private var paid = false
+    @EnvironmentObject private var store: Workspace
+    @ViewState private var estimate: CallEstimate?
+    @ViewState private var remember = false
+    private var preference: String { "acc.readConsent." + preview.params.codex_project }
     @ViewState private var publish = false
     @ViewState private var jev = false
     @ViewState private var submitted = false
 
     private var permitted: Bool { paid && !submitted && (!preview.write || (publish && preview.dest != nil)) }
-    var body: some View {
-        VStack(alignment:.leading,spacing:14) {
-            Text("OpenCode · Ubuntu · " + preview.params.codex_project).font(.title2.weight(.semibold))
+    private var details: some View {
+        VStack(alignment:.leading,spacing:12) {
             Text(preview.params.codex_model + " · независимая проверка " + preview.qa)
             Text("Весь запрос · \(preview.params.codex_task.utf8.count) байт").foregroundStyle(.secondary)
             ScrollView {
                 Text(preview.params.codex_task).textSelection(.enabled).font(.system(.callout,design:.monospaced))
                     .padding(10).frame(maxWidth:.infinity,alignment:.leading)
             }.frame(height:145).background(Color.panel,in:RoundedRectangle(cornerRadius:8))
+            if let estimate {
+                Text(L("По %d прошлым заданиям проекта. Вызовы Anthropic, медиана %d, максимум %d. Точную сумму смотрите у провайдера.",estimate.count,estimate.median,estimate.maximum)).font(.caption)
+            } else {
+                Text(L("Оценки пока нет. В этом проекте ещё не было таких заданий с данными о вызовах.")).font(.caption)
+            }
             if let dest = preview.dest {
                 if let after = preview.after, !after.isEmpty {
                     Text("После ACCEPT задания \(after) Job Manager запустит эту задачу с проверенного коммита.").textSelection(.enabled)
@@ -533,12 +611,27 @@ private struct UbuntuConsentView: View {
                     Text("Основа · ветка \(dest.base) на GitHub, без локальных правок.")
                 }
                 Toggle("Разрешаю изменить файлы и автоматически опубликовать новую ветку в github.com/\(dest.repo), даже при замечаниях проверяющего. Слияния не будет.",isOn:$publish)
-            } else { Text("Только чтение. Файлы проекта не изменятся.") }
+            } else {
+                Text("Только чтение. Файлы проекта не изменятся.")
+                Toggle(L("Для чтения в проекте %@ сразу отмечать согласие",preview.params.codex_project),isOn:$remember)
+                    .onChange(of:remember) { _,next in
+                        guard !preview.write else { return }
+                        UserDefaults.standard.set(next,forKey:preference)
+                        paid = next
+                    }
+            }
             if preview.specialists {
                 Toggle("Разрешаю ведущему один раз запросить рекомендацию Jev для этого задания. TypeSafe получит весь запрос выше. Возможна оплата. Роль выбирает ведущий. После перезапуска контроллера разрешение утратит силу.",isOn:$jev)
                 Text("Ключ Jev настраивается только в клиенте Ubuntu.").font(.caption).foregroundStyle(.secondary)
             }
             Toggle("Разрешаю один запуск с возможной оплатой API, включая Anthropic. Сумма заранее неизвестна.",isOn:$paid)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:14) {
+            Text("OpenCode · Ubuntu · " + preview.params.codex_project).font(.title2.weight(.semibold))
+            ScrollView { details }.frame(height:430)
             HStack {
                 Button("Назад") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
@@ -549,6 +642,12 @@ private struct UbuntuConsentView: View {
                     dismiss()
                 }.buttonStyle(SolidButton()).disabled(!permitted)
             }
-        }.toggleStyle(.checkbox).fixedSize(horizontal:false,vertical:true).padding(20).frame(width:545)
+        }.toggleStyle(.checkbox).padding(20).frame(width:545)
+        .onAppear {
+            estimate = CallEstimate(store.statisticsBoard().cards,for:preview)
+            guard !preview.write, preview.dest == nil else { return }
+            remember = UserDefaults.standard.bool(forKey:preference)
+            paid = remember
+        }
     }
 }
