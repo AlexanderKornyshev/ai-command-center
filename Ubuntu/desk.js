@@ -296,18 +296,30 @@ function nameBox(t,value,action){
  d.append(i,row(btn('Сохранить',ok,'primary')));d.lastChild.classList.add('foot');
  i.onkeydown=e=>{if(e.key==='Enter')ok()};i.select();i.focus()
 }
-function statistics(){
- const d=modal('Статистика проекта'),cards=projectCards().map(x=>x[1]),turns=cards.flatMap(allTurns);
- d.append(node('p','muted','Карточек с учётом архива — '+cards.length));
- for(const engine of ['Codex',CL]){
+function statistics(days=0,scope='project'){
+ const d=modal('Статистика');
+ const since=days?new Date(Date.now()-days*864e5).toISOString().slice(0,10):'';
+ const pool=scope==='all'?Object.values(S.cards):projectCards().map(x=>x[1]);
+ const turns=pool.flatMap(allTurns).filter(t=>!since||(t.date||'')>=since);
+ const choice=row(select({0:'Всё время',7:'7 дней',30:'30 дней',90:'90 дней'},String(days),v=>statistics(Number(v),scope),'Период'),
+  select({project:'Текущий проект',all:'Все проекты'},scope,v=>statistics(days,v),'Проекты'));
+ d.append(choice,node('p','muted','Карточек с учётом архива — '+pool.length+(since?' · обменов за период — '+turns.length:'')));
+ for(const engine of ['Codex',CL,'OpenCode']){
   const ev=turns.flatMap(answers).filter(e=>e.engine===engine);
+  if(engine==='OpenCode'&&!ev.length)continue;
   const ms=ev.map(e=>e.metrics).filter(m=>m&&m.input!==undefined);
   const block=node('div','stat');block.append(node('h3','',engine),node('p','','Ответов — '+ev.length));
   if(ms.length)block.append(node('p','','Входящих токенов — '+format(ms.reduce((a,m)=>a+m.input,0))+' · исходящих — '+format(ms.reduce((a,m)=>a+m.output,0))));
-  block.append(node('small','','Расход известен для '+ms.length+' из '+ev.length+' ответов.'));
+  if(engine==='OpenCode'){
+   const calls=ev.map(e=>e.ocProof?.calls).filter(n=>typeof n==='number');
+   block.append(node('p','','Вызовов Anthropic — '+format(calls.reduce((a,n)=>a+n,0))+' в '+calls.length+' заданиях'));
+  }else block.append(node('small','','Расход известен для '+ms.length+' из '+ev.length+' ответов.'));
   d.append(block)
  }
- d.append(node('small','','Вход включает кэш. Для старых записей неизвестный расход не оценивается.'))
+ const auto=node('input');auto.type='number';auto.min='0';auto.max='365';auto.value=S.settings.autoArchive||0;auto.style.width='5em';
+ auto.onchange=()=>{const n=Math.max(0,Math.min(365,Math.floor(Number(auto.value)||0)));auto.value=n;prefs({autoArchive:n});notice(n?'Задачи «Готово» уйдут в архив через '+n+' дн. без изменений.':'Автоархивация выключена.')};
+ const label=node('label','stat');label.append(node('span','','Автоархив задач «Готово» через, дней (0 — выкл.) '),auto);
+ d.append(label,node('small','','Вход включает кэш. Для старых записей неизвестный расход не оценивается.'))
 }
 function navBtn(icon,t,action,selected=false,num=null){
  const el=btn('',action,'nav '+(selected?'selected':''));el.append(node('i','',icon),node('span','grow cut',t));if(num!=null)el.append(node('small','',num));return el;
@@ -418,7 +430,7 @@ function draw(){
  $('starred').textContent=star?'★':'☆';$('starred').classList.toggle('on',star);
  const projects=caption('Проекты');projects.append(btn('＋',newProject,'','Добавить проект'));
 const now=Object.entries(S.cards).filter(([k])=>S.busy.includes(k));
- nav.replaceChildren(navBtn('▥','Статистика',statistics),navBtn('▤','Архив задач',()=>narrow('archive',null),filter==='archive',list.length-items.length),
+ nav.replaceChildren(navBtn('▥','Статистика',()=>statistics()),navBtn('⚙','Задания OpenCode',()=>jobHistory()),navBtn('?','Как начать',()=>help()),navBtn('▤','Архив задач',()=>narrow('archive',null),filter==='archive',list.length-items.length),
   navBtn('♲','Корзина',()=>{modal('Корзина').append(node('p','muted','Загружаем…'));post('trash')}));
  if(now.length){
   nav.append(caption('Агенты онлайн'));
@@ -997,6 +1009,44 @@ function quickReplies(){
  for(const r of S.replies||[]){const b=btn(replyTitle(r),()=>insertReply(r.text),'soft',r.text);bar.append(b)}
  bar.append(btn('✎',editReplies,'bare','Изменить готовые сообщения'));
  return bar
+}
+// Every OpenCode receipt and failure kept on this desk, searchable by job ID, project or title.
+function jobHistory(query=''){
+ const d=modal('Задания OpenCode'),rows=[];
+ for(const [k,c] of Object.entries(S.cards)){
+  for(const t of allTurns(c))for(const e of t.events||[])if(e.ocProof)rows.push({k,c,p:e.ocProof,at:t.date||c.date,ok:true});
+  for(const f of c.ocFailures||[])rows.push({k,c,p:f,at:c.date,ok:false});
+ }
+ const q=query.trim().toLowerCase();
+ const found=rows.filter(r=>!q||[r.p.id,r.p.project,title(r.c),r.p.commit||''].some(v=>(v||'').toLowerCase().includes(q)))
+  .sort((a,b)=>(b.at||'').localeCompare(a.at||''));
+ const input=node('input');input.type='search';input.placeholder='ID задания, проект, коммит или название';input.value=query;input.style.width='100%';
+ input.onkeydown=e=>{if(e.key==='Enter')jobHistory(input.value)};
+ d.append(input,node('small','muted','Найдено '+found.length+' из '+rows.length+'. Нажмите Enter для поиска.'));
+ const list=node('div');list.style.cssText='max-height:60vh;overflow:auto';
+ for(const r of found.slice(0,300)){
+  const state=r.ok?(r.p.commit?verdictText(r.p.verdict):'Ответ получен'):(r.p.reason||'Ошибка');
+  const line=row(node('span','grow',(r.at||'').slice(0,16)+' · '+r.p.project+' · '+title(r.c).slice(0,50)),node('small',r.ok&&r.p.verdict!=='BLOCK'?'accent':'amber',state.slice(0,80)));
+  const open=btn((r.p.id||'').slice(0,8)||'Открыть',()=>{d.close();if(!S.cards[r.k])return;pid=S.cards[r.k].project;resetFilters();pick(r.k)},'bare accent');open.title=r.p.id||'';line.append(open);list.append(line)
+ }
+ d.append(list);input.focus()
+}
+function help(){
+ const d=modal('Как начать');
+ d.append(prose([
+  '1. Слева выберите проект и нажмите «＋ Новая задача».',
+  '2. Под полем ввода выберите, что нужно: «Ответ», «Документ», «Код» или «Сайт».',
+  '3. Напишите поручение и нажмите Ctrl + Enter. Результат появится в «Чате».',
+  '',
+  'Ответ — быстрый ответ Codex или Claude Code, выбор по остатку лимитов.',
+  'Документ — новая версия файла: пишет Codex, проверяет Claude Code. Результат во вкладке «Файл», сохраняется в .txt, .md или .docx.',
+  'Код — OpenCode на Ubuntu. «Только чтение» ничего не меняет. «Изменить файлы» публикует отдельную ветку, затем нажмите «Создать PR».',
+  'Сайт — вопрос в ChatGPT по подписке. После ответа нажмите «Добавить последний ответ».',
+  '',
+  'Вердикты: «Принято проверяющим» можно сливать после зелёного CI. «Нужна доработка» — поручите исправления. «Отклонено» — не сливайте.',
+  'Уведомления приходят, когда задача готова или ждёт подтверждения, а окно свёрнуто.',
+  'Удалённые задачи можно вернуть из «Корзины». Все задания OpenCode — в «Задания OpenCode».'
+ ].join('\n')))
 }
 function trashList(items){
  const d=modal('Корзина');

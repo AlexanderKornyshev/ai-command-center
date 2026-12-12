@@ -237,6 +237,8 @@ class Desk(Gtk.ApplicationWindow):
         self.view.load_html(src,None)
         GLib.idle_add(self.phone.restore)
         GLib.timeout_add_seconds(300,self.refresh)
+        GLib.timeout_add_seconds(3600,self.auto_archive)
+        GLib.timeout_add_seconds(20,lambda:self.auto_archive() and False)
         if self.cfg.get("ssh"):GLib.timeout_add_seconds(30,self.sync)
         if self.cfg.get("repos"):GLib.timeout_add_seconds(900,self.import_sources)
 
@@ -423,6 +425,19 @@ class Desk(Gtk.ApplicationWindow):
         self.sync()
         self.send("trash",items=self.trash_items())
 
+    def auto_archive(self):
+        """Move cards that stayed in «Готово» for N days to the archive. Never touches active work."""
+        days=self.settings.get("autoArchive",0)
+        if not days:return True
+        cutoff=(datetime.datetime.now()-datetime.timedelta(days=days)).isoformat(" ",timespec="seconds")
+        keys=[k for k,c in self.cards.items() if c.get("stage")=="done" and not c.get("archive")
+              and (c.get("doneAt") or c.get("date",""))<cutoff and k not in self.protected()]
+        for k in keys:self.cards[k]["archive"]=True
+        if keys:
+            self.changed(keys)
+            self.sync()
+        return True
+
     def remove_entry(self,m):
         project=m["action"]=="removeProject"
         def target():
@@ -577,6 +592,10 @@ class Desk(Gtk.ApplicationWindow):
         if action=="prefs":
             for k in ("selected","project","theme","width"):
                 if k in m:self.settings[k]=m[k]
+            if type(m.get("autoArchive")) is int and 0<=m["autoArchive"]<=365:
+                self.settings["autoArchive"]=m["autoArchive"]
+                put("settings",self.settings)
+                self.auto_archive()
             if isinstance(m.get("ocTrust"),list):
                 self.settings["ocTrust"]=[v for v in m["ocTrust"] if isinstance(v,str) and v in oc.projects()][:50]
             put("settings",self.settings)
@@ -773,6 +792,7 @@ class Desk(Gtk.ApplicationWindow):
                 if field=="effort" and v not in ("",)+CODEX_EFFORTS:continue
                 if field=="codexModel" and not isinstance(v,str):continue
                 if field=="codexSpeed" and v not in ("","fast"):continue
+                if field=="stage" and v=="done" and c.get("stage")!="done":c["doneAt"]=date()
                 c[field]=v
             put(k,c)
             return

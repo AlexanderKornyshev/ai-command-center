@@ -2,6 +2,9 @@
 
 ## Task Center updates · December 2026
 
+- Ubuntu statistics: period (7, 30, 90 days, all time) and all-projects filters, OpenCode call totals, and automatic archiving of «Готово» cards after a chosen number of days, as on the Mac.
+- «Задания OpenCode» on Ubuntu lists every receipt and failure kept on the desk, searchable by job ID, project, commit or title.
+- «Как начать» opens a short in-app guide to goals, verdicts, notifications and the trash.
 - Ubuntu website chats: «Добавить последний ответ» saves the latest finished ChatGPT or Claude reply without manual selection.
 - Send the last five exchanges of an Ubuntu card to the Mac in the existing shared answer field. Show both values of a field edited on two machines and let the owner keep the Ubuntu one.
 - Save results as Word (.docx) from «Сохранить…» and «Сохранить версию…».

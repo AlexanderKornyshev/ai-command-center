@@ -22,6 +22,7 @@ class Fixture:
     synced=desk.Desk.synced
     changed=desk.Desk.changed
     trash_items=desk.Desk.trash_items
+    auto_archive=desk.Desk.auto_archive
     restore=desk.Desk.restore
 
 
@@ -70,6 +71,19 @@ class Removal(unittest.TestCase):
         self.assertEqual({i["key"] for i in d.trash_items()},{self.b})
         with self.assertRaises(ValueError):d.restore(self.a)
         with self.assertRaises(ValueError):d.restore("card-../x")
+
+    def test_auto_archive_only_old_done_cards(self):
+        d=self.d
+        d.settings["autoArchive"]=7
+        d.cards[self.a].update(stage="done",doneAt="2000-01-01 00:00:00",archive=False)
+        d.cards[self.b].update(stage="review",date="2000-01-01 00:00:00",archive=False)
+        d.auto_archive()
+        self.assertTrue(d.cards[self.a]["archive"])
+        self.assertFalse(d.cards[self.b]["archive"])
+        d.settings["autoArchive"]=0
+        d.cards[self.a]["archive"]=False
+        d.auto_archive()
+        self.assertFalse(d.cards[self.a]["archive"])
 
     def test_cancel_and_protection(self):
         d=self.d
