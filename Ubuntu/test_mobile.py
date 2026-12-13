@@ -37,6 +37,20 @@ class Phone(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_preview_budget_and_longer_message_are_per_job(self):
+        self.d.oc.limits=oc.request_limits(dict(opencode_task_max_bytes=16000,opencode_max_calls=12))
+        for cap in (0,True,13,5):
+            preview=self.request("POST",self.path+"/preview",dict(self.params,text="я"*5000))
+            self.assertEqual(preview["limits"],self.d.oc.limits)
+            fields=dict(token=preview["token"],paid=True,maxCalls=cap)
+            if cap==5:
+                self.request("POST",self.path+"/start",fields)
+            else:
+                with self.assertRaises(ValueError):self.request("POST",self.path+"/start",fields)
+                self.d.oc.act.assert_not_called()
+        self.assertEqual(self.c["oc"]["body"]["parameters"]["opencode_max_calls"],5)
+        self.d.oc.act.assert_called_once_with(self.k,"prepare")
+
     def test_separate_models_from_phone_are_pinned_to_preview(self):
         self.d.oc.catalog = dict(engineers=["gpt-future"],reviewers=["claude-future"])
         detail = self.request("GET",self.path,{})

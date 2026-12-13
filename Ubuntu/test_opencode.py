@@ -141,3 +141,39 @@ class PlainCauses(unittest.TestCase):
 
     def test_every_verdict_has_a_next_step(self):
         self.assertEqual(set(oc.NEXT),set(oc.VERDICTS))
+
+class Limits(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(oc,'projects',return_value=['dev-mcp']))
+        self.limits=oc.request_limits(dict(opencode_task_max_bytes=16000,opencode_max_calls=12))
+
+    def test_legacy_and_advertised_utf8_boundaries(self):
+        plain=oc.envelope('dev-mcp','я'*3000,'ubuntu')
+        self.assertNotIn('opencode_max_calls',plain['parameters'])
+        self.assertEqual(oc.request_limits(dict(opencode_task_max_bytes=True,opencode_max_calls=True)),oc.request_limits({}))
+        with self.assertRaises(ValueError):oc.envelope('dev-mcp','я'*3000+'a','ubuntu')
+        for value in (None,1,12):
+            e=oc.envelope('dev-mcp','я'*8000,'ubuntu',limits=self.limits,max_calls=value)
+            self.assertEqual(e['parameters'].get('opencode_max_calls'),value)
+            self.assertEqual('opencode_max_calls' in e['parameters'],value is not None)
+        with self.assertRaises(ValueError):oc.envelope('dev-mcp','я'*8000+'a','ubuntu',limits=self.limits)
+
+    def test_invalid_budget_and_stale_controller(self):
+        for value in (True,False,-1,0,13,1.0,'1'):
+            with self.subTest(value=value),self.assertRaises(ValueError):
+                oc.envelope('dev-mcp','x','ubuntu',limits=self.limits,max_calls=value)
+        with self.assertRaises(ValueError):oc.envelope('dev-mcp','x','ubuntu',max_calls=1)
+        b=oc.envelope('dev-mcp','x','ubuntu',limits=self.limits,max_calls=1)
+        with patch.object(oc,'api',return_value={}) as api:
+            with self.assertRaisesRegex(ValueError,'не поддерживает лимит'):
+                oc.transfer(dict(body=b),'prepare')
+            api.assert_called_once_with()
+        self.assertIn('лимит вызовов Anthropic',oc.cause(dict(diagnostic='cause=manager_anthropic_call_limit_reached')))
+
+    def test_receipt_must_match_exact_budget(self):
+        b=oc.envelope('dev-mcp','x','ubuntu',limits=self.limits,max_calls=1)
+        j=dict(b,job_id='a'*32,state='waiting_confirmation')
+        self.assertEqual(oc.verify(j,b),j)
+        for value in (None,False,True,2):
+            changed=dict(j,parameters=dict(j['parameters'],opencode_max_calls=value))
+            with self.assertRaises(ValueError):oc.verify(changed,b)

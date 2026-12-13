@@ -32,6 +32,8 @@
 - List registered GitHub projects for OpenCode on Ubuntu, Mac and Android. Find a development board by name or repository, including projects with no tasks.
 - Document the model selectors and confirmation preview in the Russian user guide.
 
+- Document the no-cost preview check and the distinction between an empty budget and an explicit call cap.
+- Ubuntu, Mac and Android follow the OpenCode request size advertised by the controller, up to 16,000 UTF-8 bytes. Optionally cap Anthropic calls on one job without changing the default policy. Older controllers retain 6,000 bytes and no extra field.
 - Continue one card conversation across local chat, websites, and OpenCode.
 - Manage projects and cards from the Russian context menu.
 - Discover models from the installed CLIs and select independent engineering and review models on Ubuntu, macOS, and Android 0.8.2 (build 28).

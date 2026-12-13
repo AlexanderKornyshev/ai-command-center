@@ -58,7 +58,7 @@ def cut(text,size):
     tail=raw[len(raw)-(room-len(head.encode())):].decode(errors="ignore") if room>len(head.encode()) else ""
     return head+mark+tail
 
-def shorten(parts,used,limit=6000):
+def shorten(parts,used,limit=oc.LEGACY_BYTES):
     """Fit the conversation context into OpenCode's request limit. The new message is never shortened."""
     total=lambda:used+sum(len((l+b+"\n").encode()) for l,b,_ in parts)
     if total()<=limit:return
@@ -112,12 +112,12 @@ def continuation_parts(card):
         include("Последнее поручение без ответа", card.get("text"), 1)
     return parts
 
-def compose(c,text,refs):
+def compose(c,text,refs,limit=oc.LEGACY_BYTES):
     files=c.get("materials",[])
     raw=text
     user_text=development.plan_text(c)+material.prompt(text,files)
     referred=[]
-    if c["mode"]=="opencode" and len(user_text.encode())>6000:
+    if c["mode"]=="opencode" and len(user_text.encode())>limit:
         # OpenCode can read the repository itself: name the exact lines instead of pasting them.
         referred=[f["name"] for f in files if f.get("source") and f["pending"]]
         if referred:user_text=development.plan_text(c)+material.prompt(text,files,refer_sources=True)
@@ -129,7 +129,7 @@ def compose(c,text,refs):
         topic="Тема карточки: "+c["title"]+"\n"
     original_size=sum(len((l+b+"\n").encode()) for l,b,_ in parts)
     shorten(parts, len((topic+"Новое поручение:\n"+text).encode()),
-            6000 if c["mode"]=="opencode" else 180000)
+            limit if c["mode"]=="opencode" else 180000)
     context="".join(label+body+"\n" for label,body,_ in parts)+("Новое поручение:\n" if parts else "")
     if topic:
         context=topic+context
@@ -267,6 +267,7 @@ class Desk(Gtk.ApplicationWindow):
         def worker():
             catalog=oc.model_catalog({})
             chains=False
+            summary={}
             try:
                 summary=oc.api()
                 chains=summary.get("opencode_chains") is True
@@ -275,15 +276,16 @@ class Desk(Gtk.ApplicationWindow):
                 specialists=summary.get("opencode_specialists") is True
             except (OSError,ValueError,HTTPException):routes,specialists={},False
             refresh_cli_models()
-            GLib.idle_add(self.got_models,codex_models(),routes,specialists,chains,catalog)
+            GLib.idle_add(self.got_models,codex_models(),routes,specialists,chains,catalog,oc.request_limits(summary))
         threading.Thread(target=worker,daemon=True).start()
 
-    def got_models(self,models,routes,specialists=False,chains=False,catalog=None):
+    def got_models(self,models,routes,specialists=False,chains=False,catalog=None,limits=None):
         self.loading_models=False
         self.oc.catalog=catalog or oc.model_catalog({})
+        self.oc.limits=limits or oc.request_limits({})
         self.oc.models=routes
         self.oc.specialists=specialists
-        self.send("models",codexModels=models,claudeModels=claude_models(),ocModels=routes,ocCatalog=self.oc.catalog,ocSpecialists=specialists,ocChains=chains)
+        self.send("models",codexModels=models,claudeModels=claude_models(),ocModels=routes,ocCatalog=self.oc.catalog,ocSpecialists=specialists,ocChains=chains,ocLimits=self.oc.limits)
 
     def service_key(self):
         if getattr(self,"saving_key",False):
@@ -710,7 +712,7 @@ class Desk(Gtk.ApplicationWindow):
             elif action=="ocMissing" and o.get("missing"):self.oc.finish(k,{},"Задание не найдено. Черновик сохранён.")
             return
         if action=="ocStart":
-            self.oc.accept(k,m["token"],m.get("publish"),m.get("jev",False))
+            self.oc.accept(k,m["token"],m.get("publish"),m.get("jev",False),m.get("maxCalls"))
             return
         if action=="body":
             url=c.get("link","")
@@ -805,7 +807,7 @@ class Desk(Gtk.ApplicationWindow):
             if not self.confirm("Есть файлы без текста или с выдержкой. ИИ получит только доступный текст. Продолжить?"):return
         if c.get("originJob") or c.get("workPlan") or any(f.get("source") and f.get("pending") for f in files):
             development.binding(c,development.target(self.settings,c),c["mode"]=="opencode" and c.get("ocWrite"),c.get("ocAfter",""))
-        request,prompt=compose(c,text,m.get("pages",[]))
+        request,prompt=compose(c,text,m.get("pages",[]),self.oc.limits["taskBytes"] if c["mode"]=="opencode" else oc.LEGACY_BYTES)
         if c["mode"]=="opencode":
             if k in self.reading_files:raise ValueError("Дождитесь добавления файлов.")
             self.oc.prepare(k,request,prompt)

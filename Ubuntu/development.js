@@ -182,8 +182,9 @@ function devLines(r,box){
   const chunk=ok?lines.slice(a-1,b):[],n=new TextEncoder().encode(chunk.join('')).length;
   save.disabled=!n||n>100000;
   snippet.textContent=chunk.map((x,i)=>String(a+i).padStart(4)+'  '+x).join('');
-  size.textContent=ok?format(n)+' байт · в OpenCode максимум 6 000 на всё поручение':'Проверьте диапазон';
-  size.className=n>5000?'amber':'muted'
+  const limit=S.ocLimits?.taskBytes||6000;
+  size.textContent=ok?format(n)+' байт · в OpenCode максимум '+format(limit)+' на всё поручение':'Проверьте диапазон';
+  size.className=n>limit-1000?'amber':'muted'
  }
  first.oninput=last.oninput=refresh;refresh();
  box.append(node('b','',r.path),node('small','',r.scope.sha.slice(0,12)+' · всего строк '+lines.length),

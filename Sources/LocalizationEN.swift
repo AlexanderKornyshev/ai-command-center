@@ -1013,4 +1013,7 @@ Cached reads %@ · output %@
 Run token usage
 New tasks with write access run without a file sandbox and use the shared write queue.
 No relay configured.
+Maximum Anthropic calls
+Leave blank for the usual limits. A custom cap includes auxiliary calls and may interrupt the review.
+Check the Anthropic call limit.
 """#)

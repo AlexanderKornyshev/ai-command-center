@@ -147,7 +147,8 @@ enum ProjectRemoteTools {
 extension ProjectRemoteTools {
     enum UbuntuTransport {
         static func request(_ data: Data, development: Bool = false) async throws -> Data {
-            guard data.count <= 65536 else { throw BuroError("Слишком большой запрос.") }
+            // JSON escapes can require six bytes per byte of original text.
+            guard data.count <= (development ? 65536 : 6 * 16000 + 8192) else { throw BuroError("Слишком большой запрос.") }
             let result = try await ProjectRemoteTools.execute("/usr/bin/ssh", arguments:[
                 "-T","-oBatchMode=yes","-oStrictHostKeyChecking=yes","-oConnectTimeout=8",
                 "-oClearAllForwardings=yes","-oForwardAgent=no","-oForwardX11=no",

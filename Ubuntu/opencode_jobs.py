@@ -77,7 +77,7 @@ def api(path="",body=None):
     c=http.client.HTTPConnection("127.0.0.1",46831,timeout=8)
     try:
         c.request("GET" if body is None else "POST","/v1/jobs"+path,
-                  body=None if body is None else json.dumps(body).encode(),
+                  body=None if body is None else json.dumps(body,ensure_ascii=False).encode(),
                   headers={"Content-Type":"application/json"})
         r=c.getresponse()
         if r.status not in (200,201,202):raise HTTPError(r.status)
@@ -128,16 +128,39 @@ def writing(b):
         raise ValueError("Режим задания не подтверждён.")
     return write
 
-def envelope(project,prompt,node,write=False,model="",routes=None,after="",selected="",catalog=None):
-    if project not in projects():raise ValueError("Выберите зарегистрированный проект Ubuntu.")
+LEGACY_BYTES=6000
+MAX_TASK_BYTES=16000
+# Worst case JSON escaping, plus the fixed project and approval envelope.
+MAX_CARD_BYTES=6*MAX_TASK_BYTES+8192
+
+def request_limits(summary):
+    """Only controller-advertised limits apply. A legacy controller has no per-job cap."""
+    size=summary.get("opencode_task_max_bytes")
+    calls=summary.get("opencode_max_calls")
+    return dict(taskBytes=min(MAX_TASK_BYTES,size) if type(size) is int and size>0 else LEGACY_BYTES,
+                maxCalls=calls if type(calls) is int and 1<=calls<=48 else None)
+
+def check_request(prompt,limits,max_calls=None):
     size=len(prompt.encode())
-    if not 0<size<=6000:raise ValueError(f"Задание с контекстом занимает {size} байт. Максимум 6 000. Сократите текст или создайте новую карточку.")
+    if not 0<size<=limits["taskBytes"]:
+        maximum=f'{limits["taskBytes"]:,}'.replace(","," ")
+        raise ValueError(f"Задание с контекстом занимает {size} байт. Максимум {maximum}. Сократите текст или создайте новую карточку.")
+    if max_calls is not None:
+        cap=limits["maxCalls"]
+        if cap is None:raise ValueError("Контроллер не поддерживает лимит вызовов. Обновите предпросмотр.")
+        if type(max_calls) is not int or not 1<=max_calls<=cap:
+            raise ValueError(f"Укажите целое число вызовов Anthropic от 1 до {cap} или оставьте поле пустым.")
+
+def envelope(project,prompt,node,write=False,model="",routes=None,after="",selected="",catalog=None,*,limits=None,max_calls=None):
+    if project not in projects():raise ValueError("Выберите зарегистрированный проект Ubuntu.")
+    check_request(prompt,limits or request_limits({}),max_calls)
     model=model or (WRITE_MODEL if write else READ_MODEL)
     reviewer(model,write,model_routes({}) if routes is None else routes,selected,catalog)
     body=dict(idempotency_key=("acc-write-" if write else "acc-read-")+uuid.uuid4().hex,capability="codex-ops",
                 parameters=dict(codex_project=project,codex_read_only=not write,codex_model=model,codex_task=prompt),
                 target_selection="explicit_nodes",targets=[node],priority=1)
     if selected:body["parameters"]["opencode_reviewer"]=selected
+    if max_calls is not None:body["parameters"]["opencode_max_calls"]=max_calls
     if after:
         if not write or not re.fullmatch("[a-f0-9]{32}",after):
             raise ValueError("Неверный номер предыдущего задания.")
@@ -156,6 +179,8 @@ def verify(j,b,known=None):
     # The Manager omits false boolean values in JSON.
     if (p.get("codex_read_only",False) is not (not writing(b)) or p.get("codex_base_commit") or
         p.get("opencode_reviewer","") != b["parameters"].get("opencode_reviewer","") or
+        p.get("opencode_max_calls") != b["parameters"].get("opencode_max_calls") or
+        ("opencode_max_calls" in p and type(p["opencode_max_calls"]) is not int) or
         any(p.get(f)!=v for f,v in b["parameters"].items() if f!="codex_read_only")):
         raise ValueError("Параметры задания не совпали.")
     if b.get("opencode_after") and j["state"]=="waiting_confirmation" and p.get("confirmed") is True:
@@ -242,6 +267,7 @@ CAUSES={"review_verdict_unavailable":"проверяющий не дал вер�
         "native_review_diff_unavailable":"проверяющему не передан diff правок",
         "quota_below_floor_or_unknown":"мало лимита или он неизвестен",
         "request_limit":"исчерпан предел вызовов модели",
+        "manager_anthropic_call_limit_reached":"достигнут лимит вызовов Anthropic для задания. Проверьте уже выполненные шаги перед продолжением",
         "native_child_failed":"роль завершилась с ошибкой","native_child_interrupted":"роль прервана",
         "native_answer_unavailable":"нет итогового ответа ведущего","native_parent_failed":"ведущий завершился с ошибкой",
         "codex_commit_no_changes":"исполнитель не сохранил ни одного изменения. Уточните, какие файлы менять, и проверьте отчёт автора",
@@ -262,6 +288,8 @@ def cause(j):
     diag=str(j.get("diagnostic") or "")
     found=re.search(r"cause=([a-z_]+)",diag) or re.match(r"([a-z_]+)",diag)
     key=found.group(1) if found else ""
+    if "manager_anthropic_call_limit_reached" in diag:
+        return CAUSES["manager_anthropic_call_limit_reached"]
     return (CAUSES.get(key) or CAUSES.get(code) or (diag or code or "причина не указана"))[:160]
 
 def stamp(c):
@@ -275,6 +303,7 @@ def transfer(o,action):
             if scope(b["parameters"]["codex_project"],b.get("opencode_after",""))!=o["binding"]:
                 raise ValueError("Основа правок изменилась. Обновите план и фрагменты проекта.")
         summary=api()
+        check_request(b["parameters"]["codex_task"],request_limits(summary),b["parameters"].get("opencode_max_calls"))
         model=b["parameters"]["codex_model"]
         if b.get("opencode_after") and summary.get("opencode_chains") is not True:
             raise ValueError("Контроллер не поддерживает список заданий.")
@@ -313,6 +342,7 @@ class Jobs:
         self.glib=glib
         self.preview=None
         self.specialists=False
+        self.limits=request_limits({})
         self.models=model_routes({})
         self.catalog=model_catalog({})
         self.inflight=set()
@@ -322,27 +352,30 @@ class Jobs:
     def prepare(self,k,request,prompt):
         c=self.d.cards[k]
         b=envelope(c.get("ocProject") or self.d.settings["projects"].get(c["project"]),prompt,"",
-                   c.get("ocWrite") is True,c.get("ocModel",""),self.models,c.get("ocAfter",""),c.get("ocReviewer",""),self.catalog)
+                   c.get("ocWrite") is True,c.get("ocModel",""),self.models,c.get("ocAfter",""),c.get("ocReviewer",""),self.catalog,limits=self.limits)
         dest=destination(b["parameters"]["codex_project"]) if writing(b) else None
         self.due.pop(k,None)
         qa=b["parameters"].get("opencode_reviewer") or self.models[b["parameters"]["codex_model"]]
         self.preview=(k,stamp(c),request,b,dest,qa,self.specialists)
-        self.d.send("ocPreview",key=k,token=b["idempotency_key"],p=b["parameters"],dest=dest,qa=qa,specialists=self.specialists,after=b.get("opencode_after",""),omitted=request.get("omitted",0),referred=request.get("referred",0))
+        self.d.send("ocPreview",limits=self.limits,key=k,token=b["idempotency_key"],p=b["parameters"],dest=dest,qa=qa,specialists=self.specialists,after=b.get("opencode_after",""),omitted=request.get("omitted",0),referred=request.get("referred",0))
 
-    def accept(self,k,token,publish=None,jev=False):
+    def accept(self,k,token,publish=None,jev=False,max_calls=None):
         c=self.d.cards[k]
         if not self.preview or k in self.d.busy or k in self.d.reading_files or c.get("oc"):return
         pk,expected,request,b,dest,qa,supported=self.preview
         self.preview=None
-        self.begin(k,(pk,expected,request,b,dest,qa,supported),token,publish,jev)
+        self.begin(k,(pk,expected,request,b,dest,qa,supported),token,publish,jev,max_calls=max_calls)
 
-    def begin(self,k,prepared,token,publish,jev,mobile=False,source=None):
+    def begin(self,k,prepared,token,publish,jev,mobile=False,source=None,max_calls=None):
         pk,expected,request,b,dest,qa,supported=prepared
         c=self.d.cards[k]
         if pk!=k or stamp(c)!=expected or token!=b["idempotency_key"] or k in self.d.busy or c.get("oc"):
             raise ValueError("Карточка изменилась. Проверьте задание ещё раз.")
         if writing(b) and (not dest or publish!=dest["repo"]):
             raise ValueError("Разрешите публикацию отдельной ветки для этого задания.")
+        check_request(b["parameters"]["codex_task"],self.limits,max_calls)
+        if max_calls is not None:
+            b=dict(b,parameters=dict(b["parameters"],opencode_max_calls=max_calls))
         requested=jev_opt_in(supported and self.specialists,jev)
         from development import binding,remote_binding
         pinned=binding(c,b["parameters"]["codex_project"],writing(b),b.get("opencode_after",""))
@@ -467,6 +500,7 @@ def card_request(q):
     routes=model_routes(summary)
     catalog=model_catalog(summary)
     specialists=summary.get("opencode_specialists") is True
+    limits=request_limits(summary)
     chains=summary.get("opencode_chains") is True
     if action=="models":
         available=projects()
@@ -479,7 +513,7 @@ def card_request(q):
                 j.get("parameters",{}).get("codex_project") in available):
                 steps.append(dict(id=j["job_id"],project=j["parameters"]["codex_project"],
                                   created=j["created_at"][:16].replace("T"," ")+" UTC"))
-        return dict(projects=available,models=routes,catalog=catalog,specialists=specialists,chains=chains,steps=steps)
+        return dict(limits=limits,projects=available,models=routes,catalog=catalog,specialists=specialists,chains=chains,steps=steps)
     def public(dest):
         return dict(repo=dest["repo"],base=dest["base"]) if dest else None
     if action=="preview":
@@ -488,11 +522,11 @@ def card_request(q):
             raise ValueError("У этого шага уже есть продолжение.")
         if type(q["write"]) is not bool or (after and not chains):
             raise ValueError("Режим задания недоступен.")
-        b=envelope(q["project"],q["task"],node,q["write"],q["model"],routes,after,q.get("reviewer",""),catalog)
+        b=envelope(q["project"],q["task"],node,q["write"],q["model"],routes,after,q.get("reviewer",""),catalog,limits=limits)
         dest=destination(q["project"]) if writing(b) else None
         from development import remote_binding
         pinned=remote_binding(q["project"],q["write"],after,q.get("source"))
-        return dict(body=b,dest=public(dest),qa=b["parameters"].get("opencode_reviewer") or routes[q["model"]],specialists=specialists,after=after,binding=pinned)
+        return dict(limits=limits,body=b,dest=public(dest),qa=b["parameters"].get("opencode_reviewer") or routes[q["model"]],specialists=specialists,after=after,binding=pinned)
     preview=q["preview"]
     b=preview["body"]
     p=b["parameters"]
@@ -506,7 +540,7 @@ def card_request(q):
     o=dict(body=b,qa=preview["qa"],id=jid,jev_requested=q.get("jev",False),dest=preview.get("dest"))
     if action in ("start","confirm"):
         # Rebuild the entire allowed request. Never forward arbitrary JSON to the controller.
-        expected=envelope(project,p["codex_task"],node,write,p["codex_model"],routes,after,p.get("opencode_reviewer",""),catalog)
+        expected=envelope(project,p["codex_task"],node,write,p["codex_model"],routes,after,p.get("opencode_reviewer",""),catalog,limits=limits,max_calls=p.get("opencode_max_calls"))
         expected["idempotency_key"]=b["idempotency_key"]
         if b!=expected or (after and not chains) or o["qa"]!=(p.get("opencode_reviewer") or routes[p["codex_model"]]):
             raise ValueError("Изменились параметры задания.")
@@ -560,8 +594,8 @@ if __name__=="__main__":
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     sys.modules["opencode_jobs"]=sys.modules[__name__]
     try:
-        request=sys.stdin.buffer.read(65537)
-        if len(request)>65536:raise ValueError("Слишком большой запрос.")
+        request=sys.stdin.buffer.read(MAX_CARD_BYTES+1)
+        if len(request)>MAX_CARD_BYTES:raise ValueError("Слишком большой запрос.")
         reply=card_request(json.loads(request))
     except HTTPError as e:reply=dict(error=str(e))
     except (ValueError,KeyError,TypeError,AttributeError):reply=dict(error="Проверьте проект, модель, предыдущий шаг и согласие на запуск.")

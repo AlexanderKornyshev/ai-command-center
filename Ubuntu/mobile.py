@@ -115,7 +115,7 @@ def detail(d,k,c):
     data.update(messages=chosen[::-1],queued=[],approvals=[],mode="OpenCode",model=c.get("ocModel",""),
                 engine="Ubuntu",access="",proof=progress(c),status=c["status"],canStart=not draft and k not in d.protected(),
                 defaultProject=c.get("ocProject") or d.settings["projects"].get(c["project"],""),
-                projects=oc.projects(),models=d.oc.models,catalog=d.oc.catalog,reviewer=c.get("ocReviewer",""),specialists=d.oc.specialists,hasDraft=draft)
+                limits=d.oc.limits,projects=oc.projects(),models=d.oc.models,catalog=d.oc.catalog,reviewer=c.get("ocReviewer",""),specialists=d.oc.specialists,hasDraft=draft)
     return data
 
 class PhoneAPI:
@@ -197,23 +197,23 @@ class PhoneAPI:
             dev.remote_binding(body["project"],body["write"],after,body.get("source"),pinned)
             text=body["text"].strip()
             if not text or type(body["write"]) is not bool:raise ValueError("Введите поручение и выберите режим.")
-            request,prompt=self.compose(dict(c,mode="opencode"),text,[])
-            job=oc.envelope(body["project"],prompt,"",body["write"],body["model"],d.oc.models,after,selected=body.get("reviewer",""),catalog=d.oc.catalog)
+            request,prompt=self.compose(dict(c,mode="opencode"),text,[],d.oc.limits["taskBytes"])
+            job=oc.envelope(body["project"],prompt,"",body["write"],body["model"],d.oc.models,after,selected=body.get("reviewer",""),catalog=d.oc.catalog,limits=d.oc.limits)
             dest=oc.destination(body["project"]) if body["write"] else None
             qa=job["parameters"].get("opencode_reviewer") or d.oc.models[body["model"]]
             self.pending=(time.monotonic()+300,(k,oc.stamp(c),request,job,dest,qa,d.oc.specialists),body.get("source"))
-            return dict(token=job["idempotency_key"],task=prompt,model=body["model"],qa=qa,project=body["project"],
+            return dict(limits=d.oc.limits,token=job["idempotency_key"],task=prompt,model=body["model"],qa=qa,project=body["project"],
                         repo=dest["repo"] if dest else "",base=("ACCEPT "+after if after else dest["base"]) if dest else "",specialists=d.oc.specialists)
         if not self.pending or self.pending[0]<time.monotonic() or body.get("paid") is not True:
             raise ValueError("Откройте предпросмотр и подтвердите возможные расходы.")
         prepared=self.pending[1]
         if prepared[0]!=k or body.get("token")!=prepared[3]["idempotency_key"]:
             raise ValueError("Предпросмотр устарел.")
-        if self.compose(dict(c,mode="opencode"),prepared[2]["raw"],[])[1]!=prepared[3]["parameters"]["codex_task"]:
+        if self.compose(dict(c,mode="opencode"),prepared[2]["raw"],[],d.oc.limits["taskBytes"])[1]!=prepared[3]["parameters"]["codex_task"]:
             raise ValueError("Изменился контекст. Проверьте задание заново.")
         source=self.pending[2]
         self.pending=None
-        d.oc.begin(k,prepared,body["token"],body.get("publish"),body.get("jev",False),mobile=True,source=source)
+        d.oc.begin(k,prepared,body["token"],body.get("publish"),body.get("jev",False),mobile=True,source=source,max_calls=body.get("maxCalls"))
         return dict(card=detail(d,k,c))
 
 def qr_pixels(text):
@@ -301,7 +301,10 @@ class PhoneHandler(BaseHTTPRequestHandler):
             if self.headers.get("Origin") or self.headers.get("Transfer-Encoding"):
                 raise PermissionError()
             size=int(self.headers.get("Content-Length","0"))
-            if not 0<=size<=32768:raise ValueError()
+            # Escaped UTF-8 is allowed only for a task preview. Keep the smaller
+            # limit for pairing, status and all other card operations.
+            preview=self.command=="POST" and re.fullmatch(r"/api/cards/card-[a-zA-Z0-9_-]+/preview",self.path)
+            if not 0<=size<=(oc.MAX_CARD_BYTES if preview else 32768):raise ValueError()
             data=json.loads(self.rfile.read(size).decode()) if size else {}
             if not isinstance(data,dict):raise ValueError()
             status,result=self.server.owner.call(self.server,self.command,self.path,self.headers.get("Authorization",""),data)

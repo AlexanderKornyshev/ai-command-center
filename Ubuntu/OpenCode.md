@@ -21,7 +21,7 @@ The desktop requires authenticated GitHub CLI read access for these actions. Mis
 
 ## Development on Mac and Android
 
-Update the Ubuntu client first. Use «Разработка» in the OpenCode panel on Mac or in the card header on Android. Type `@` into an empty message to select a file directly. Select the repository and access mode before checking a plan or inserting lines. A new request includes the selected text and its source revision. Shorten large selections to fit the 6,000 byte OpenCode request limit including the plan and history.
+Update the Ubuntu client first. Use «Разработка» in the OpenCode panel on Mac or in the card header on Android. Type `@` into an empty message to select a file directly. Select the repository and access mode before checking a plan or inserting lines. A new request includes the selected text and its source revision. The preview shows the byte limit including plan and history. The legacy limit is 6,000 bytes. With an updated controller, the client can use up to 16,000 UTF-8 bytes. Long history can be shortened. Check the full request before sending.
 
 The Mac client stores the plan in its own card. «Показать также результаты с Ubuntu» looks up the shared card ID over SSH. Android uses the paired Ubuntu desktop and stores the plan on that desktop. A change to the plan invalidates the previous preview. File and review lookups use Ubuntu's registered repositories. No GitHub credentials are copied to the phone.
 
@@ -38,6 +38,19 @@ On Apple Silicon, run `bash build.sh` with the Swift command line tools. Open a 
 In a local chat, the model menu uses the installed Codex or Claude Code CLI. Opening the desktop refreshes model metadata and the client checks again every five minutes. Picking an exact version pins that version in the card. The Sonnet automatic setting follows the CLI alias.
 
 In OpenCode, choose the engineer and the independent Claude reviewer in the card. The automatic reviewer uses the controller's existing pair. The preview shows both IDs before confirmation. Android and Mac obtain the available OpenCode models from the Ubuntu controller. Older controllers advertise fixed pairs. If a selected model becomes unavailable, choose another model and preview again.
+
+## Input size and optional Anthropic limit
+
+Update Computer Together first, then the Ubuntu desktop and the remote clients. The controls follow the current controller summary. Missing capabilities keep the 6,000 byte limit and hide the budget field.
+
+Leave «Максимум вызовов Anthropic» blank to keep the usual controller policy. Enter a positive integer no greater than the advertised ceiling to limit only this job. The ceiling counts all Anthropic authorizations, including title and compaction requests. Previous estimates count primary calls only. A low ceiling can stop a review before it finishes. This is a request count, not a spending limit in currency. Review any partial results before authorizing a separate continuation. If the controller no longer supports an approved custom limit, the client refuses submission or confirmation.
+
+### Check previews without submitting a job
+
+1. Select the same project in each client. Open a read-only preview and leave the call field empty. On an older controller, expect no extra field and a 6,000 byte limit. Check the advertised size before adding a long excerpt.
+2. With the new controller, try a short note and a 4,000-letter Cyrillic note separately. Four thousand copies of the Cyrillic letter «я» use 8,000 UTF-8 bytes before history. Check the end of the note in the preview. If necessary remove unrelated attachments from the test card.
+3. On a controller advertising 12, try 0, 13 and a fractional number. None is a valid cap. Clear the field to retain the server default. Do not select 12 to mean “default”, because an explicit cap counts auxiliary requests as well.
+4. Switch to a write preview. Verify both the publication destination and the separate spending consent. Close the preview without submitting. No new job or branch should appear.
 
 ## Approval and results
 
