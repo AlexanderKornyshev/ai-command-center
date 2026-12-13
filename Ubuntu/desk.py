@@ -594,6 +594,8 @@ class Desk(Gtk.ApplicationWindow):
         if action=="prefs":
             for k in ("selected","project","theme","width"):
                 if k in m:self.settings[k]=m[k]
+            if isinstance(m.get("allModes"),bool):
+                self.settings["allModes"]=m["allModes"]
             if type(m.get("autoArchive")) is int and 0<=m["autoArchive"]<=365:
                 self.settings["autoArchive"]=m["autoArchive"]
                 put("settings",self.settings)

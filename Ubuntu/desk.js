@@ -956,19 +956,25 @@ function modeControls(c,foot){
  const mode=node('span','modeSelect'),caption=node('span','',picker.selectedOptions[0]?.text||'');
  caption.setAttribute('aria-hidden','true');mode.append(caption,picker);
  const config=row(label,mode);config.classList.add('answerControls');
- if(hint&&localStorage.getItem('accAllModes')!=='1'){
+ if(hint){
   const more=node('details','allModes'),sum=node('summary','muted','Другие режимы');
-  more.ontoggle=()=>localStorage.setItem('accAllModes',more.open?'1':'0');
+  // The desk uses load_html without an origin. Keep preferences in the desktop app.
+  more.open=S.settings.allModes===true;
+  more.ontoggle=()=>{
+   if(more.isConnected&&more.open!==(S.settings.allModes===true))prefs({allModes:more.open})
+  };
   more.append(sum,config);foot.append(more)
  }else foot.append(config);
+ // Only the mode picker is collapsible. Keep the current access level visible.
+ const controls=hint?goalRow:config;
  if(current==='opencode'){
   const access=select({read:'Только чтение',write:'Изменить файлы'},c.ocWrite===true?'write':'read',
    v=>{edit({ocAfter:v==='write'?(c.originJob||''):'',ocWrite:v==='write',ocModel:v==='write'&&c.ocModel==='gpt-6-luna'?'':c.ocModel||''});details()},'Действие OpenCode');
-  access.id='ocAction';access.setAttribute('aria-label','Доступ OpenCode');config.append(row(node('span','fieldCaption','Доступ'),access));ocModels(c,foot);return
+  access.id='ocAction';access.setAttribute('aria-label','Доступ OpenCode');controls.append(row(node('span','fieldCaption','Доступ'),access));ocModels(c,foot);return
  }
  if(current.startsWith('web')){config.append(node('small','accent','Модель на сайте'));return}
  if(!['simpleCodex','auto'].includes(current))
-  config.append(btn('Роли · '+agentRoles(c).length,()=>agentOptions(c),'aiSettings','Выбрать помощников Claude Code'));
+  controls.append(btn('Роли · '+agentRoles(c).length,()=>agentOptions(c),'aiSettings','Выбрать помощников Claude Code'));
  const models=node('div','modelControls');let line;
  const engineRow=name=>{line=row(node('span','fieldCaption',name));models.append(line)};
  const field=(name,id,opts,value,change,hint)=>{
