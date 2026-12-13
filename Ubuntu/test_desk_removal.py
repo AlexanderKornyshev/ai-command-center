@@ -50,6 +50,12 @@ class Removal(unittest.TestCase):
         self.base=sources.snapshot(d.settings["projects"],d.cards)
         d.changed(d.cards)
 
+    def test_mode_menu_persists_only_boolean_preferences(self):
+        stored=desk.DATA/"settings.json"
+        for value,expected in [(True,True),("false",True),(False,False)]:
+            desk.Desk.dispatch(self.d,dict(action="prefs",allModes=value))
+            self.assertIs(json.loads(stored.read_text())["allModes"],expected)
+
     def test_trash_restores_a_copy_once(self):
         d=self.d
         d.update=Mock()

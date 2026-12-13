@@ -9,6 +9,8 @@
 
 ## Task Center updates · December 2026
 
+- Add an offline WebKit check for the four Ubuntu goals, the access selector and mode menu persistence.
+- Fix the Ubuntu goal picker in WebKit by remembering the expanded mode menu in desktop preferences. Include notifications and Word export in fresh Ubuntu installations.
 - Document a paired-phone notification check using a manual card transition without spending model credits.
 - Android Ubuntu 0.8.4 (build 30) adds optional background notifications for reviews, stopped tasks and OpenCode confirmations. Tapping opens the card. Checks use the existing paired HTTPS connection and a read-only event snapshot without task content.
 

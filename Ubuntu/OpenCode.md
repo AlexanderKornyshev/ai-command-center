@@ -31,6 +31,8 @@ Open a completed revision to review files, see CI or compare screenshots. A cont
 
 For a fresh Ubuntu install, run `Ubuntu/build.sh` with Swift available, then `Ubuntu/install.sh` as the desktop user. The installer refuses to overwrite an existing installation. The desktop requires Python 3.11 or newer with GTK 3 and WebKit2 4.1 bindings. Offline dictation is optional. After building, run `python3 -B -m unittest discover -s Ubuntu`. The OpenCode tests use fixtures and do not require an account.
 
+Run `xvfb-run -a python3 -B Tests/ubuntu-mode-menu.py` to check the four goals on the embedded WebKit page without starting a job. In the card, choose «Код». The access selector remains visible when «Другие режимы» is closed. Expand the menu and switch cards to check that the choice persists.
+
 On Apple Silicon, run `bash build.sh` with the Swift command line tools. Open a card and select OpenCode in the chat’s Mode menu. The preview includes the current instruction, the initial task, recent work and review comments. New text-only cards can begin in a website chat. Save the website answer in the card before switching to a local assistant. The exact preview is sent when confirmed. Refreshing the model list or previewing a task does not start a job. The Mac SSH account must have the Ubuntu client installed in its standard user directory and the controller must be running.
 
 ## Choosing models
