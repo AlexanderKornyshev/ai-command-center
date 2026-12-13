@@ -2,6 +2,19 @@
 
 ## Task Center updates · December 2026
 
+- Ubuntu statistics: period (7, 30, 90 days, all time) and all-projects filters, OpenCode call totals, and automatic archiving of «Готово» cards after a chosen number of days, as on the Mac.
+- «Задания OpenCode» on Ubuntu lists every receipt and failure kept on the desk, searchable by job ID, project, commit or title.
+- «Как начать» opens a short in-app guide to goals, verdicts, notifications and the trash.
+- Ubuntu website chats: «Добавить последний ответ» saves the latest finished ChatGPT or Claude reply without manual selection.
+- Send the last five exchanges of an Ubuntu card to the Mac in the existing shared answer field. Show both values of a field edited on two machines and let the owner keep the Ubuntu one.
+- Save results as Word (.docx) from «Сохранить…» and «Сохранить версию…».
+- «Корзина» on Ubuntu lists removed tasks that are still on disk and returns a copy to the board.
+- Ubuntu OpenCode preview: remember read-only consent per project, show an estimate of Anthropic calls from past receipts of the same project, and refer oversized source excerpts by file and lines instead of failing the 6,000-byte limit.
+- Continue an accepted OpenCode change in the same card with «Следующий шаг в этой карточке». Each step still needs its own confirmation.
+- Ubuntu: choose a card mode by goal (Answer, Document, Code, Website) with the full list under «Другие режимы». «По лимитам» starts with the last known limits instead of asking to retry.
+- Ubuntu: open a PR for a reviewed OpenCode branch with «Создать PR». The existing PR is reused, a moved branch is refused, nothing is merged.
+- Ubuntu: desktop notifications when a card is ready for review, stopped, or needs confirmation while the window is in the background. A click opens the card.
+- Show verdicts in plain Russian with the next step, and explain `codex_commit_no_changes`, HTTP 400 and provider rate limits.
 - Read Ubuntu revision history for the Mac from the XDG data folder and report unreadable cards clearly. Run the phone, sources, chat continuation, removal and limits tests in CI.
 - Document the Android upgrade from build 28, pairing checks and the Russian development menu.
 - Open the Development menu in Mac 0.7.30 (build 53) and Android Ubuntu 0.8.3 (build 29) for source excerpts, versioned plans, GitHub changes, CI screenshots and continuation drafts. Keep job confirmation on the existing Ubuntu controller.

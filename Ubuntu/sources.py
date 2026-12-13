@@ -71,6 +71,24 @@ def github(cfg):
 def pid(p):
     return p if re.fullmatch('[0-9a-f]{32}',p) else ident('project:'+p)
 
+def history(c,limit=30000):
+    """Recent exchanges for the Mac, newest kept first when trimming. Same 'ubuntu' field, so older Macs still read it."""
+    blocks=[]
+    for t in reversed([*c.get('turns',[]),c]):
+        replies=[e for e in t.get('events',[]) if e.get('answer')]
+        if not replies:continue
+        block=''.join(e['engine']+' · '+e['answer']+'\n' for e in replies)
+        if t.get('text'):block='Поручение · '+t['text'][:2000]+'\n'+block
+        blocks.append(block)
+        if sum(map(len,blocks))>=limit or len(blocks)==5:break
+    if not blocks:return ''
+    if len(blocks)==1 and not c.get('turns'):
+        # Older layout: a single answer stays as "engine · answer".
+        last=next(e for e in reversed(c['events']) if e.get('answer'))
+        return (last['engine']+' · '+last['answer'])[:limit]
+    text='\n———\n'.join(reversed(blocks))
+    return text[-limit:]
+
 def snapshot(projects,cards,removed=()):
     rows={'p'+pid(k):dict(name=v) for k,v in projects.items()}
     for k,c in cards.items():
@@ -79,10 +97,8 @@ def snapshot(projects,cards,removed=()):
         r=dict(pid=pid(c['project']),title=c.get('title') or 'Новая задача',area=c['area'],
             stage=c['stage'],link=c.get('link',''),ref=c.get('ref',''),archive=str(int(bool(c.get('archive')))),
             star=str(int(bool(c.get('star')))))
-        for e in reversed(c['events']):
-            if e.get('answer'):
-                r['ubuntu']=e['engine']+' · '+e['answer'][:30000]
-                break
+        digest=history(c)
+        if digest:r['ubuntu']=digest
         rows['c'+uid]=r
     for k in removed:
         if re.fullmatch('[pc][a-f0-9]{32}',k):rows[k]={'removed':'1'}

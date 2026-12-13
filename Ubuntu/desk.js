@@ -102,15 +102,24 @@ function ocPreview(x){
  const publish=node('input');publish.type='checkbox';publish.id='ocPublish';
  const l=node('label','stat');l.append(consent,node('span','','Разрешаю один запуск с возможной оплатой API, включая Anthropic. Сумма заранее неизвестна.'));
  const jev=node('input');jev.type='checkbox';jev.id='ocJev';
+ const trusted=S.settings.ocTrust||[],project=x.p.codex_project;
+ if(!write&&trusted.includes(project))consent.checked=true;
+ const remember=node('input');remember.type='checkbox';remember.checked=trusted.includes(project);
  const allowed=()=>consent.checked&&(!write||publish.checked);
  const launch=btn(write?'Запустить с публикацией':'Запустить один раз',()=>{
   if(!allowed()||launch.disabled)return;
+  if(!write&&remember.checked!==trusted.includes(project)){
+   S.settings.ocTrust=remember.checked?[...trusted,project]:trusted.filter(v=>v!==project);post('prefs',{ocTrust:S.settings.ocTrust})
+  }
   launch.disabled=true;d.close();post(x.resume?'ocConfirm':'ocStart',{key:x.key,token:x.token,publish:write?x.dest.repo:null,jev:jev.checked})
- },'primary');launch.disabled=true;consent.onchange=publish.onchange=()=>launch.disabled=!allowed();
+ },'primary');launch.disabled=!allowed();consent.onchange=publish.onchange=()=>launch.disabled=!allowed();
  d.append(node('b','accent',x.p.codex_project+' · Ubuntu · '+x.p.codex_model+' · ревью '+(x.qa||'claude-sonnet-5-5')),
  node('p','',write?'Команда изучит проект, изменит файлы в отдельной копии и проверит правки.'+(x.after?'':' За основу берётся ветка '+x.dest.base+' на GitHub, без локальных правок.'):'Команда изучит проект и проверит ответ. Файлы не изменятся.'),
  node('small','','Весь запрос · '+format(new TextEncoder().encode(x.p.codex_task).length)+' из 6 000 байт'),pre);
  if(x.omitted)d.append(node('p','amber','История сокращена на '+format(x.omitted)+' байт. Проверьте текст выше.'));
+ if(x.referred)d.append(node('p','amber','Фрагменты исходников не поместились и переданы ссылкой на файл и строки: '+x.referred+'. Команда прочитает их в репозитории.'));
+ const est=ocEstimate(project,write);
+ d.append(node('small','muted',est?'Оценка по прошлым заданиям ('+est.n+') в '+project+': обычно '+est.median+' вызовов Anthropic, максимум '+est.max+'. Точную сумму смотрите у провайдера.':'Оценки пока нет: в этом проекте ещё не было заданий с данными о вызовах.'));
  if(write){
   const permission=node('label','stat');
   permission.append(publish,node('span','','Разрешаю изменить файлы и автоматически опубликовать новую ветку в github.com/'+x.dest.repo+'. Публикация возможна и при замечаниях проверяющего. Слияния не будет.'));
@@ -127,7 +136,20 @@ function ocPreview(x){
   services.append(btn('Ключ Jev…',()=>post('ocKeys'),'bare accent'));
   d.append(services)
  }
+ if(!write){
+  const keep=node('label','stat');keep.append(remember,node('span','','Для чтения в проекте '+project+' сразу отмечать согласие'));d.append(keep)
+ }
  d.append(l,row(btn('Назад',()=>d.close()),launch))
+}
+// Past Anthropic call counts from receipts on this desk. Display only, never a promise.
+function ocEstimate(project,write){
+ const calls=[];
+ for(const c of Object.values(S.cards))for(const t of [...(c.turns||[]),c])for(const e of t.events||[]){
+  const p=e.ocProof;if(p&&p.project===project&&typeof p.calls==='number'&&!!p.commit===write)calls.push(p.calls)
+ }
+ if(!calls.length)return null;
+ calls.sort((a,b)=>a-b);
+ return {n:calls.length,median:calls[Math.floor(calls.length/2)],max:calls.at(-1)}
 }
 function ocPending(c,foot){
  const o=c.oc,p=o.body.parameters;
@@ -162,7 +184,7 @@ function ocSessions(parent,p,live=false){
   status.append(node('b','',OC_STATE[r.state]),node('small','',r.report?'Отчёт':'Сведения'));
   head.append(node('span','ocNo',String(i+1)),info,status);
   fold.append(head,node('small','ocId','Хеш сессии · '+r.id));
-  if(p.reviewer===r.id)fold.append(node('small','accent','Проверка коммита · '+p.verdict));
+  if(p.reviewer===r.id)fold.append(node('small','accent','Проверка коммита · '+verdictText(p.verdict)));
   fold.append(r.report?node('div','prose',r.report):node('small','','Отдельный отчёт не передан.'));
   list.append(fold)
  });
@@ -177,17 +199,32 @@ function ocSessions(parent,p,live=false){
  if(live&&p.error)box.append(node('small','amber','Обновление приостановлено. Показаны последние известные состояния.'));
  parent.append(box)
 }
+// Plain-language verdicts with the next step. The raw code stays in brackets for reference.
+const VERDICTS={
+ ACCEPT:['Принято проверяющим','Что дальше: нажмите «Создать PR» в разделе «Файлы, изменения и проверки», дождитесь зелёного CI и слейте PR на GitHub.'],
+ REPAIR:['Нужна доработка','Что дальше: откройте отчёт проверяющего (independent-qa) и поручите исправления. Ветку пока не сливайте.'],
+ BLOCK:['Отклонено проверяющим','Что дальше: прочитайте причину в отчёте проверяющего. Ветку не сливайте, поставьте задачу заново.']};
+function verdictText(v){return VERDICTS[v]?VERDICTS[v][0]+' ('+v+')':'Нет вердикта'}
+function verdictHint(v){return VERDICTS[v]?.[1]||'Что дальше: откройте отчёты ролей и проверьте, сохранён ли коммит. Не запускайте копию задания.'}
 function ocReceipt(parent,p,roles=false){
  const box=node('div','stat');box.dataset.receipt=p.id;
  if(p.commit){
   const report=node('details');
-  report.append(node('summary','accent','Проверка коммита '+p.commit.slice(0,10)+' · '+p.verdict),
+  box.append(node('b',p.verdict==='ACCEPT'?'accent':'amber',verdictText(p.verdict)),node('p','',verdictHint(p.verdict)));
+  report.append(node('summary','accent','Подробности проверки · коммит '+p.commit.slice(0,10)),
    prose('Репозиторий — '+p.repo+'\nВетка — '+p.branch+'\nКоммит — '+p.commit+'\nДерево — '+p.tree+'\nХеш сессии проверяющего — '+p.reviewer))
   box.append(report);
   if(!roles)devReview(box,p)
  }else box.append(node('b','accent','Job Manager подтвердил завершение дочерних сессий · '+p.completed+' из '+p.children));
  box.append(node('p','muted','OpenCode · '+p.project+' · задание '+p.id));
  if(p.model&&p.qa)box.append(node('small','','Назначены '+p.model+' · ревью '+p.qa+' · основные вызовы Anthropic · '+(p.calls??'нет данных')));
+ const latest=card()&&[...(card().events||[])].reverse().find(e=>e.ocProof)?.ocProof;
+ if(!roles&&p.commit&&p.verdict==='ACCEPT'&&S.ocChains&&latest?.id===p.id&&!card().oc&&!card().archive){
+  box.append(row(btn('Следующий шаг в этой карточке',()=>{
+   edit({mode:'opencode',ocWrite:true,ocAfter:p.id,ocProject:p.project});tab=0;details();$('input')?.focus();
+   notice('Напишите следующий шаг. Он начнётся от принятого коммита '+p.commit.slice(0,10)+' после вашего подтверждения.')
+  },'primary')))
+ }
  if(roles)ocSessions(box,p);
  else if(p.sessions?.length||p.jev||p.jev_requested||Object.keys(p.reports||{}).length){
   box.append(row(btn('Открыть роли и отчёты',()=>{
@@ -259,18 +296,30 @@ function nameBox(t,value,action){
  d.append(i,row(btn('Сохранить',ok,'primary')));d.lastChild.classList.add('foot');
  i.onkeydown=e=>{if(e.key==='Enter')ok()};i.select();i.focus()
 }
-function statistics(){
- const d=modal('Статистика проекта'),cards=projectCards().map(x=>x[1]),turns=cards.flatMap(allTurns);
- d.append(node('p','muted','Карточек с учётом архива — '+cards.length));
- for(const engine of ['Codex',CL]){
+function statistics(days=0,scope='project'){
+ const d=modal('Статистика');
+ const since=days?new Date(Date.now()-days*864e5).toISOString().slice(0,10):'';
+ const pool=scope==='all'?Object.values(S.cards):projectCards().map(x=>x[1]);
+ const turns=pool.flatMap(allTurns).filter(t=>!since||(t.date||'')>=since);
+ const choice=row(select({0:'Всё время',7:'7 дней',30:'30 дней',90:'90 дней'},String(days),v=>statistics(Number(v),scope),'Период'),
+  select({project:'Текущий проект',all:'Все проекты'},scope,v=>statistics(days,v),'Проекты'));
+ d.append(choice,node('p','muted','Карточек с учётом архива — '+pool.length+(since?' · обменов за период — '+turns.length:'')));
+ for(const engine of ['Codex',CL,'OpenCode']){
   const ev=turns.flatMap(answers).filter(e=>e.engine===engine);
+  if(engine==='OpenCode'&&!ev.length)continue;
   const ms=ev.map(e=>e.metrics).filter(m=>m&&m.input!==undefined);
   const block=node('div','stat');block.append(node('h3','',engine),node('p','','Ответов — '+ev.length));
   if(ms.length)block.append(node('p','','Входящих токенов — '+format(ms.reduce((a,m)=>a+m.input,0))+' · исходящих — '+format(ms.reduce((a,m)=>a+m.output,0))));
-  block.append(node('small','','Расход известен для '+ms.length+' из '+ev.length+' ответов.'));
+  if(engine==='OpenCode'){
+   const calls=ev.map(e=>e.ocProof?.calls).filter(n=>typeof n==='number');
+   block.append(node('p','','Вызовов Anthropic — '+format(calls.reduce((a,n)=>a+n,0))+' в '+calls.length+' заданиях'));
+  }else block.append(node('small','','Расход известен для '+ms.length+' из '+ev.length+' ответов.'));
   d.append(block)
  }
- d.append(node('small','','Вход включает кэш. Для старых записей неизвестный расход не оценивается.'))
+ const auto=node('input');auto.type='number';auto.min='0';auto.max='365';auto.value=S.settings.autoArchive||0;auto.style.width='5em';
+ auto.onchange=()=>{const n=Math.max(0,Math.min(365,Math.floor(Number(auto.value)||0)));auto.value=n;prefs({autoArchive:n});notice(n?'Задачи «Готово» уйдут в архив через '+n+' дн. без изменений.':'Автоархивация выключена.')};
+ const label=node('label','stat');label.append(node('span','','Автоархив задач «Готово» через, дней (0 — выкл.) '),auto);
+ d.append(label,node('small','','Вход включает кэш. Для старых записей неизвестный расход не оценивается.'))
 }
 function navBtn(icon,t,action,selected=false,num=null){
  const el=btn('',action,'nav '+(selected?'selected':''));el.append(node('i','',icon),node('span','grow cut',t));if(num!=null)el.append(node('small','',num));return el;
@@ -381,7 +430,8 @@ function draw(){
  $('starred').textContent=star?'★':'☆';$('starred').classList.toggle('on',star);
  const projects=caption('Проекты');projects.append(btn('＋',newProject,'','Добавить проект'));
 const now=Object.entries(S.cards).filter(([k])=>S.busy.includes(k));
- nav.replaceChildren(navBtn('▥','Статистика',statistics),navBtn('▤','Архив задач',()=>narrow('archive',null),filter==='archive',list.length-items.length));
+ nav.replaceChildren(navBtn('▥','Статистика',()=>statistics()),navBtn('⚙','Задания OpenCode',()=>jobHistory()),navBtn('?','Как начать',()=>help()),navBtn('▤','Архив задач',()=>narrow('archive',null),filter==='archive',list.length-items.length),
+  navBtn('♲','Корзина',()=>{modal('Корзина').append(node('p','muted','Загружаем…'));post('trash')}));
  if(now.length){
   nav.append(caption('Агенты онлайн'));
   for(const [k,c] of now){
@@ -740,7 +790,7 @@ function content(c){
     if(e.metrics?.input!=null)x.append(node('p','muted','Вход '+format(e.metrics.input)+' · выход '+format(e.metrics.output)));
     if(e.ocProof?.commit){
      const p=e.ocProof;
-     x.append(node('p','',p.project+' · '+p.commit.slice(0,12)+' · '+p.verdict));
+     x.append(node('p','',p.project+' · '+p.commit.slice(0,12)+' · '+verdictText(p.verdict)));
      if(devCanEdit())x.append(btn('Продолжить в новой карточке',()=>devContinue(p),'bare accent'))
     }
     el.append(x)
@@ -858,6 +908,19 @@ function modeControls(c,foot){
   $('input')?.focus()
  };
 
+ // Pick by goal first. The full mode list stays one click away for experienced use.
+ const goals=[['Ответ','auto','Быстрый ответ. Codex или Claude Code выбираются по остатку лимитов.'],
+  ['Документ','peerReview','Новая версия файла: пишет Codex, рецензирует Claude Code.'],
+  ['Код','opencode','Чтение или правка репозитория на Ubuntu через OpenCode.'],
+  ['Сайт','webGPT','Вопрос в ChatGPT на сайте по вашей подписке.']];
+ const goalRow=node('div','goalRow');goalRow.setAttribute('role','group');goalRow.setAttribute('aria-label','Что нужно');
+ goalRow.append(node('span','fieldCaption','Что нужно'));
+ for(const [name,id,hint] of goals){
+  const b=btn(name,()=>choose(id),current===id?'primary goal':'goal');b.title=hint;b.setAttribute('aria-pressed',String(current===id));goalRow.append(b)
+ }
+ foot.append(goalRow);
+ const hint=goals.find(g=>g[1]===current);
+ if(hint)foot.append(node('small','muted goalHint',hint[2]));
  const picker=select({},current,choose,'Режим работы');
  picker.id='replyMode';
  const groups=[
@@ -872,11 +935,16 @@ function modeControls(c,foot){
   picker.append(group)
  }
  picker.value=current;
- const label=node('label','','Режим');label.htmlFor=picker.id;
+ const label=node('label','',hint?'Все режимы':'Режим');label.htmlFor=picker.id;
  // Keep the native dropdown and let the selected mode wrap even on a narrow card.
  const mode=node('span','modeSelect'),caption=node('span','',picker.selectedOptions[0]?.text||'');
  caption.setAttribute('aria-hidden','true');mode.append(caption,picker);
- const config=row(label,mode);config.classList.add('answerControls');foot.append(config);
+ const config=row(label,mode);config.classList.add('answerControls');
+ if(hint&&localStorage.getItem('accAllModes')!=='1'){
+  const more=node('details','allModes'),sum=node('summary','muted','Другие режимы');
+  more.ontoggle=()=>localStorage.setItem('accAllModes',more.open?'1':'0');
+  more.append(sum,config);foot.append(more)
+ }else foot.append(config);
  if(current==='opencode'){
   const access=select({read:'Только чтение',write:'Изменить файлы'},c.ocWrite===true?'write':'read',
    v=>{edit({ocAfter:v==='write'?(c.originJob||''):'',ocWrite:v==='write',ocModel:v==='write'&&c.ocModel==='gpt-6-luna'?'':c.ocModel||''});details()},'Действие OpenCode');
@@ -942,6 +1010,75 @@ function quickReplies(){
  bar.append(btn('✎',editReplies,'bare','Изменить готовые сообщения'));
  return bar
 }
+// Every OpenCode receipt and failure kept on this desk, searchable by job ID, project or title.
+function jobHistory(query=''){
+ const d=modal('Задания OpenCode'),rows=[];
+ for(const [k,c] of Object.entries(S.cards)){
+  for(const t of allTurns(c))for(const e of t.events||[])if(e.ocProof)rows.push({k,c,p:e.ocProof,at:t.date||c.date,ok:true});
+  for(const f of c.ocFailures||[])rows.push({k,c,p:f,at:c.date,ok:false});
+ }
+ const q=query.trim().toLowerCase();
+ const found=rows.filter(r=>!q||[r.p.id,r.p.project,title(r.c),r.p.commit||''].some(v=>(v||'').toLowerCase().includes(q)))
+  .sort((a,b)=>(b.at||'').localeCompare(a.at||''));
+ const input=node('input');input.type='search';input.placeholder='ID задания, проект, коммит или название';input.value=query;input.style.width='100%';
+ input.onkeydown=e=>{if(e.key==='Enter')jobHistory(input.value)};
+ d.append(input,node('small','muted','Найдено '+found.length+' из '+rows.length+'. Нажмите Enter для поиска.'));
+ const list=node('div');list.style.cssText='max-height:60vh;overflow:auto';
+ for(const r of found.slice(0,300)){
+  const state=r.ok?(r.p.commit?verdictText(r.p.verdict):'Ответ получен'):(r.p.reason||'Ошибка');
+  const line=row(node('span','grow',(r.at||'').slice(0,16)+' · '+r.p.project+' · '+title(r.c).slice(0,50)),node('small',r.ok&&r.p.verdict!=='BLOCK'?'accent':'amber',state.slice(0,80)));
+  const open=btn((r.p.id||'').slice(0,8)||'Открыть',()=>{d.close();if(!S.cards[r.k])return;pid=S.cards[r.k].project;resetFilters();pick(r.k)},'bare accent');open.title=r.p.id||'';line.append(open);list.append(line)
+ }
+ d.append(list);input.focus()
+}
+function help(){
+ const d=modal('Как начать');
+ d.append(prose([
+  '1. Слева выберите проект и нажмите «＋ Новая задача».',
+  '2. Под полем ввода выберите, что нужно: «Ответ», «Документ», «Код» или «Сайт».',
+  '3. Напишите поручение и нажмите Ctrl + Enter. Результат появится в «Чате».',
+  '',
+  'Ответ — быстрый ответ Codex или Claude Code, выбор по остатку лимитов.',
+  'Документ — новая версия файла: пишет Codex, проверяет Claude Code. Результат во вкладке «Файл», сохраняется в .txt, .md или .docx.',
+  'Код — OpenCode на Ubuntu. «Только чтение» ничего не меняет. «Изменить файлы» публикует отдельную ветку, затем нажмите «Создать PR».',
+  'Сайт — вопрос в ChatGPT по подписке. После ответа нажмите «Добавить последний ответ».',
+  '',
+  'Вердикты: «Принято проверяющим» можно сливать после зелёного CI. «Нужна доработка» — поручите исправления. «Отклонено» — не сливайте.',
+  'Уведомления приходят, когда задача готова или ждёт подтверждения, а окно свёрнуто.',
+  'Удалённые задачи можно вернуть из «Корзины». Все задания OpenCode — в «Задания OpenCode».'
+ ].join('\n')))
+}
+function trashList(items){
+ const d=modal('Корзина');
+ d.append(node('p','muted','Удалённые задачи остаются на этом компьютере. «Вернуть» создаёт новую карточку с той же перепиской. На Mac удаление не отменяется, новая карточка появится там как новая.'));
+ if(!items.length){d.append(node('p','','Корзина пуста.'));return}
+ const list=node('div');list.style.cssText='max-height:60vh;overflow:auto';
+ for(const it of items){
+  list.append(row(node('span','grow',it.title+(it.project?' · '+it.project:'')+' · ответов '+it.answers+(it.removed?' · удалена '+it.removed.slice(0,16):'')),
+   btn('Вернуть',e=>{e.target.disabled=true;post('restore',{card:it.key})},'bare accent')))
+ }
+ d.append(list)
+}
+// Both machines edited the same field. The shared value won; offer to put the Ubuntu value back.
+function conflicts(items){
+ const names={title:'Название',stage:'Этап',star:'Звезда',archive:'Архив'};
+ const stages={inbox:'Разобрать',ready:'Очередь',review:'На проверке',done:'Готово'};
+ const show=(f,v)=>f==='stage'?stages[v]||v:['star','archive'].includes(f)?(v==='1'?'да':'нет'):v;
+ const d=modal('Изменения на двух компьютерах');
+ d.append(node('p','muted','Одно поле изменили и на Ubuntu, и на Mac. Сейчас сохранён вариант общей доски. Выберите, что оставить.'));
+ for(const it of items){
+  const box=node('div','stat');
+  box.append(node('b','',it.title+' · '+(names[it.field]||it.field)),
+   node('p','','Общая доска: '+show(it.field,it.shared)),node('p','','Ubuntu: '+show(it.field,it.local)));
+  const keep=btn('Оставить вариант Ubuntu',()=>{
+   if(!S.cards[it.key])return;
+   edit({[it.field]:['star','archive'].includes(it.field)?it.local==='1':it.local},it.key);
+   keep.disabled=true;post('sync');notice('Вариант Ubuntu отправлен на общую доску.')
+  });
+  box.append(row(keep,btn('Оставить общий',e=>{e.target.closest('.stat').remove();if(!d.querySelector('.stat'))d.close()},'bare')));
+  d.append(box)
+ }
+}
 function editReplies(){
  const d=modal('Готовые сообщения'),ta=node('textarea');
  ta.style.cssText='width:100%;height:30vh;padding:10px';
@@ -1000,15 +1137,15 @@ function webPanel(c,el){
  const insert=btn('Вставить вопрос',()=>post('webInsert'),'primary');
  panel.append(node('b','','1. Отправьте вопрос на сайте слева'),node('small','','Выберите разговор слева и нажмите «Вставить вопрос». Проверьте текст и отправьте его на сайте.'),
  row(insert,btn('Скопировать вопрос',()=>post('webCopy'))),
- node('b','','2. Сохраните ответ в этой карточке'),node('small','','Выделите ответ слева. Выделенный текст войдёт в историю и контекст следующего запроса.'),
- row(btn('Добавить выделенный ответ',()=>post('webSelection'),'primary')),manual);
+ node('b','','2. Сохраните ответ в этой карточке'),node('small','','Дождитесь конца ответа и нажмите «Добавить последний ответ». Можно выделить часть ответа слева и добавить только её.'),
+ row(btn('Добавить последний ответ',()=>post('webLast'),'primary'),btn('Добавить выделенное',()=>post('webSelection'))),manual);
  el.append(panel);body.scrollTop=body.scrollHeight
 }
 
 // Live team view. Built only from events the board already receives; nothing is guessed as finished.
 const STATE_TEXT={skipped:'не запускался',waiting:'ожидает',running:'работает',done:'готово',failed:'ошибка',unknown:'нет данных о ходе'};
 function plan(mode,events){
- if(mode==='auto'){const e=events.find(e=>e.kind==='Выбран по лимитам');return e?[[e.engine,'Ответ']]:[]}
+ if(mode==='auto'){const e=events.find(e=>e.kind?.startsWith('Выбран '));return e?[[e.engine,'Ответ']]:[]}
  return ({sequence:[[CL,'Автор'],['Codex','Проверка']],rounds:[[CL,'Автор'],['Codex','Проверка']],
   peerReview:[['Codex','Готовит файл'],[CL,'Рецензия']],parallel:[['Codex','Ответ'],[CL,'Ответ']],simpleBoth:[['Codex','Ответ'],[CL,'Ответ']],
   codex:[['Codex','Ответ']],simpleCodex:[['Codex','Ответ']],claude:[[CL,'Ответ']],simpleClaude:[[CL,'Ответ']]})[mode]||[]
@@ -1182,6 +1319,8 @@ function receive(x){
   }else notice(x.text)
  }
  else if(x.event==='notice')notice(x.text);
+ else if(x.event==='conflicts')conflicts(x.items);
+ else if(x.event==='trash')trashList(x.items);
  else if(x.event==='replies'){S.replies=x.items;if(key)details();notice('Готовые сообщения сохранены')}
  else if(x.event==='dictation'){
   dictState=x.state==='done'?null:x;

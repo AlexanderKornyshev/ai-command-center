@@ -167,5 +167,8 @@ def attachment(path):
         hint="Показано только начало (100 КБ). "+hint
     return dict(id=uuid.uuid4().hex,path=str(path),name=path.name,text=text,hint=hint,partial=partial,pending=True)
 
-def prompt(draft,files):
-    return draft+"".join("\n\nМатериал · "+f["name"]+"\n"+f["text"] for f in files if f["pending"] and f["text"].strip())
+REFERRED="[Фрагмент не вставлен: не помещается в лимит OpenCode. Прочитай эти строки в репозитории на указанном коммите.]"
+
+def prompt(draft,files,refer_sources=False):
+    return draft+"".join("\n\nМатериал · "+f["name"]+"\n"+(REFERRED if refer_sources and f.get("source") else f["text"])
+                         for f in files if f["pending"] and f["text"].strip())

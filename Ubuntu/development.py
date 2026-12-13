@@ -106,9 +106,10 @@ def continuation(p,board,write,date):
 
 def load(c,project,m,cache):
     op=m["op"]
-    if op in ("review","artifacts","images","continue"):
+    if op in ("review","artifacts","images","continue","pull"):
         p=receipt(c,m["job"])
         if op=="review":return gh.review(p)
+        if op=="pull":return dict(pr=gh.create_pull(p,oc.destination(p["project"])["base"],c.get("title","")),repo=p["repo"])
         if op=="continue":return dict(proof=p,write=checkpoint(p))
         if op=="artifacts":return dict(items=gh.screenshot_artifacts(p["repo"],p["commit"]))
         return dict(images=gh.screenshots(p["repo"],p["commit"],m["artifact"]))
@@ -240,7 +241,7 @@ def remote(m,card=None):
             raise ValueError("Не удалось прочитать карточку на Ubuntu.")
         if "c"+uid in removed or "p"+pid(c["project"]) in removed:return dict(revisions=[])
         return dict(revisions=revisions(c,project))
-    if op in ("review","continue","images","artifacts"):
+    if op in ("review","continue","images","artifacts","pull"):
         jid=m["job"]
         if not isinstance(jid,str) or not re.fullmatch("[a-f0-9]{32}",jid):
             raise ValueError("Неверное задание.")
@@ -252,7 +253,7 @@ def remote(m,card=None):
                 raise ValueError("У задания нет подтверждённого коммита.")
             p=dict(proof,id=jid,state="completed",key=j["idempotency_key"],project=project,
                    repo=oc.destination(project)["repo"],branch=oc.branch(j["idempotency_key"]))
-            card=dict(events=[dict(ocProof=p)])
+            card=dict(events=[dict(ocProof=p)],title=str(m.get("title",""))[:120])
         p=receipt(card,jid)
         if p["project"]!=project or (p["commit"],p["tree"])!=(m["commit"],m["tree"]):
             raise ValueError("Проект или версия не совпадает с квитанцией.")

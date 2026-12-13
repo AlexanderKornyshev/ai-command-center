@@ -82,9 +82,17 @@ function devReview(parent,p){
   const state=change?(r.head?'Ветка изменилась. Ревью относится к прежнему коммиту.':'Текущая версия ветки не подтверждена.'):'Версия совпадает с проверенной';
   box.append(row(node('b',change?'amber':'accent',state),btn('Обновить',()=>load(box),'bare accent')));
   const url='https://github.com/'+r.repo;
-  const link=r.pr?btn('PR #'+r.pr.number+' · '+({open:'открыт',merged:'слит',closed:'закрыт'}[r.pr.state]||r.pr.state)+' ↗',
-   ()=>post('web',{url:url+'/pull/'+r.pr.number}),'bare accent'):node('small','muted','Нет данных о PR');
-  box.append(row(link,node('small','','Коммит '+r.sha.slice(0,10)+' · QA '+p.verdict)));
+  const prLink=pr=>btn('PR #'+pr.number+' · '+({open:'открыт',merged:'слит',closed:'закрыт'}[pr.state]||pr.state)+' ↗',
+   ()=>post('web',{url:url+'/pull/'+pr.number}),'bare accent');
+  let link=r.pr?prLink(r.pr):node('small','muted','PR ещё нет');
+  if(!r.pr&&!change&&r.head&&p.verdict!=='BLOCK'){
+   const slot=node('span');
+   link=btn('Создать PR',()=>devSend('pull',{job:p.id},slot,(x,where)=>{
+    where.append(prLink(x.pr));notice(x.pr.existed?'PR уже был открыт.':'PR создан. Слияние выполняете вы на GitHub.')
+   }),'primary');
+   slot.append(link);link=slot
+  }
+  box.append(row(link,node('small','','Коммит '+r.sha.slice(0,10)+' · '+verdictText(p.verdict))));
   const ci=r.ci;
   const panel=node('div','devCI');
   panel.append(row(node('b',ci.state==='failure'?'amber':'','CI · '+ciNames[ci.state]),btn('GitHub ↗',()=>post('web',{url:url+'/commit/'+r.sha+'/checks'}),'bare accent')));

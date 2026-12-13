@@ -164,7 +164,15 @@ class Sites:
             if not ok:self.desk.send("notice",text="Нужно пустое поле чата. Можно нажать «Скопировать вопрос» и Ctrl + V.")
         v.evaluate_javascript(script,-1,"acc.editor",None,None,inserted,None)
 
-    def take_selection(self):
+    # Last finished assistant message. Read-only, isolated world; refuses while the answer is still streaming.
+    LAST_ANSWER="""(()=>{
+        if(document.querySelector('[data-testid="stop-button"],[data-is-streaming="true"]'))return 'acc:busy';
+        const found=[...document.querySelectorAll('[data-message-author-role="assistant"],.font-claude-response,[data-testid="assistant-message"]')]
+            .filter(e=>e.innerText&&e.innerText.trim());
+        return found.length?found.at(-1).innerText:'';
+    })()"""
+
+    def take_selection(self,last=False):
         # User-directed import of highlighted text only. Isolated JS world, no page bridge.
         pending=self.pending
         k,field,*_=pending
@@ -178,8 +186,10 @@ class Sites:
             if self.pending is not pending or view.get_uri()!=current:return
             try:
                 text=view.evaluate_javascript_finish(result).to_string().strip()
-                if not text:raise ValueError("Сначала выделите текст ответа слева.")
+                if text=="acc:busy":raise ValueError("Сайт ещё пишет ответ. Дождитесь окончания.")
+                if not text:raise ValueError("Ответ не найден. Выделите его слева и нажмите «Добавить выделенное»." if last else "Сначала выделите текст ответа слева.")
                 self.desk.dispatch(dict(action="webSave",key=k,response=text))
             except (ValueError,GLib.Error,OSError) as e:
                 self.desk.send("notice",text=str(e) if type(e)==ValueError else "Скопируйте ответ вручную.")
-        v.evaluate_javascript("window.getSelection().toString()", -1, "acc.selection", None, None, done, None)
+        script=self.LAST_ANSWER if last else "window.getSelection().toString()"
+        v.evaluate_javascript(script, -1, "acc.selection", None, None, done, None)

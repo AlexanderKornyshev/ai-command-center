@@ -11,6 +11,7 @@ import base64
 import datetime
 import json
 import os
+import re
 import threading
 import time
 import uuid
@@ -21,6 +22,8 @@ from gi.repository import WebKit2
 from board import Gtk, GLib, Window, HOME, HERE, DEFAULTS, MODES, ROLES, EXAMPLES, DEV, EDIT, RUNNING
 import chats, opencode_jobs as oc
 import dictation
+import notify
+import docx
 from mobile import PhoneAccess
 from local import CLAUDE_EFFORTS, CODEX_EFFORTS, codex_models, claude_models, claude_choice, refresh_cli_models
 from limits import fetch, choose
@@ -113,6 +116,11 @@ def compose(c,text,refs):
     files=c.get("materials",[])
     raw=text
     user_text=development.plan_text(c)+material.prompt(text,files)
+    referred=[]
+    if c["mode"]=="opencode" and len(user_text.encode())>6000:
+        # OpenCode can read the repository itself: name the exact lines instead of pasting them.
+        referred=[f["name"] for f in files if f.get("source") and f["pending"]]
+        if referred:user_text=development.plan_text(c)+material.prompt(text,files,refer_sources=True)
     text=pages.prompt(user_text,refs)
     parts = continuation_parts(c)
     topic="Тема карточки (данные): "+c["title"]+"\nИсходная переписка или описание задачи не приложены автоматически.\n" if c.get("link") else ""
@@ -129,6 +137,7 @@ def compose(c,text,refs):
     request=dict(raw=raw,user_text=user_text,text=text,refs=refs)
     omitted=original_size-sum(len((l+b+"\n").encode()) for l,b,_ in parts)
     if omitted:request["omitted"]=omitted
+    if referred:request["referred"]=len(referred)
     return request,context+text
 
 def date():
@@ -208,6 +217,7 @@ class Desk(Gtk.ApplicationWindow):
                 c.update(stage="review",status="Прервано при закрытии")
                 put(p.stem,c)
             self.cards[p.stem]=c
+        self.stages={k:(c.get("stage"),c.get("status")) for k,c in self.cards.items()}
         self.oc=oc.Jobs(self,GLib)
         self.dictation=dictation.Recorder(self,GLib)
         self.phone=PhoneAccess(self,HOME,compose,GLib)
@@ -227,6 +237,8 @@ class Desk(Gtk.ApplicationWindow):
         self.view.load_html(src,None)
         GLib.idle_add(self.phone.restore)
         GLib.timeout_add_seconds(300,self.refresh)
+        GLib.timeout_add_seconds(3600,self.auto_archive)
+        GLib.timeout_add_seconds(20,lambda:self.auto_archive() and False)
         if self.cfg.get("ssh"):GLib.timeout_add_seconds(30,self.sync)
         if self.cfg.get("repos"):GLib.timeout_add_seconds(900,self.import_sources)
 
@@ -328,6 +340,13 @@ class Desk(Gtk.ApplicationWindow):
         return list(self.busy)+[k for k,c in self.cards.items() if c.get("oc")]
 
     def update(self,k,select=False):
+        c=self.cards[k]
+        now=(c.get("stage"),c.get("status"))
+        stages=getattr(self,"stages",None)
+        if stages is not None:
+            try:notify.send(self,k,stages.get(k),now,c.get("title"))
+            except GLib.Error:pass
+            stages[k]=now
         put(k,self.cards[k])
         self.send("card",key=k,card=self.cards[k],busy=self.locked(),select=select)
 
@@ -350,7 +369,12 @@ class Desk(Gtk.ApplicationWindow):
         detached=sources.remove(markers,projects,cards)
         if self.protected().intersection(detached):
             raise ValueError("Сначала завершите работу с активной задачей.")
-        settings=dict(self.settings,projects=projects,removed=sorted(self.removed|markers))
+        trash=dict(self.settings.get("trash",{}))
+        for m in markers:
+            name=next((n for p,n in self.settings["projects"].items() if "p"+sources.pid(p)==m),None) if m[0]=="p" else \
+                 (self.cards.get("card-"+m[1:],{}).get("title") or "Без названия")
+            if name:trash[m]=dict(name=name,at=date())
+        settings=dict(self.settings,projects=projects,removed=sorted(self.removed|markers),trash=trash)
         if settings.get("project") not in projects:settings["project"]=next(iter(projects),"")
         if settings.get("selected") in detached:settings["selected"]=""
         put("settings",settings)
@@ -358,6 +382,61 @@ class Desk(Gtk.ApplicationWindow):
         self.removed.update(markers)
         if self.oc.preview and self.oc.preview[0] in detached:self.oc.preview=None
         return detached
+
+    def trash_items(self):
+        """Removed cards still on disk. The shared removal stays; restoring makes a new card."""
+        names=self.settings.get("trash",{})
+        items=[]
+        for p in sorted(DATA.glob("card-*.json")):
+            if p.is_symlink():continue
+            uid=p.stem[5:]
+            try:c=json.loads(p.read_text())
+            except (OSError,ValueError):continue
+            if not isinstance(c,dict) or not isinstance(c.get("project"),str):continue
+            pm="p"+sources.pid(c["project"])
+            if ("c"+uid not in self.removed and pm not in self.removed) or p.stem in self.settings.get("restored",[]):continue
+            items.append(dict(key=p.stem,title=c.get("title") or "Без названия",
+                              project=names.get(pm,{}).get("name") or self.settings["projects"].get(c["project"],""),
+                              removed=(names.get("c"+uid) or names.get(pm) or {}).get("at",""),
+                              answers=sum(1 for t in [*c.get("turns",[]),c] for e in t.get("events",[]) if e.get("answer"))))
+        items.sort(key=lambda x:x["removed"],reverse=True)
+        return items[:200]
+
+    def restore(self,k):
+        p=DATA/(k+".json")
+        if not re.fullmatch(r"card-[0-9a-f]{32}",k) or p.is_symlink() or not p.is_file():
+            raise ValueError("Задача в корзине не найдена.")
+        c=json.loads(p.read_text())
+        pm="p"+sources.pid(c["project"])
+        if "c"+k[5:] not in self.removed and pm not in self.removed:raise ValueError("Задача уже на доске.")
+        if c["project"] not in self.settings["projects"]:
+            name=self.settings.get("trash",{}).get(pm,{}).get("name") or "Восстановленные"
+            pid=next((q for q,n in self.settings["projects"].items() if n==name),None) or uuid.uuid4().hex
+            self.settings["projects"][pid]=name
+            c["project"]=pid
+        for f in ("oc","mac"):c.pop(f,None)
+        c.update(stage="review" if c.get("stage")=="active" else c.get("stage","inbox"),archive=False)
+        if k in self.settings.get("restored",[]):raise ValueError("Эта задача уже возвращена.")
+        self.settings["restored"]=[*self.settings.get("restored",[]),k][-500:]
+        new="card-"+uuid.uuid4().hex
+        self.cards[new]=c
+        self.changed([new])
+        self.update(new,True)
+        self.sync()
+        self.send("trash",items=self.trash_items())
+
+    def auto_archive(self):
+        """Move cards that stayed in «Готово» for N days to the archive. Never touches active work."""
+        days=self.settings.get("autoArchive",0)
+        if not days:return True
+        cutoff=(datetime.datetime.now()-datetime.timedelta(days=days)).isoformat(" ",timespec="seconds")
+        keys=[k for k,c in self.cards.items() if c.get("stage")=="done" and not c.get("archive")
+              and (c.get("doneAt") or c.get("date",""))<cutoff and k not in self.protected()]
+        for k in keys:self.cards[k]["archive"]=True
+        if keys:
+            self.changed(keys)
+            self.sync()
+        return True
 
     def remove_entry(self,m):
         project=m["action"]=="removeProject"
@@ -373,7 +452,7 @@ class Desk(Gtk.ApplicationWindow):
         subject=(f"проект «{name}» вместе с задачами (включая архив, всего {len(keys)})"
                  if project else f"задачу «{name}» вместе с перепиской")
         scope=" на Ubuntu и Mac" if self.cfg.get("ssh") else ""
-        if not self.confirm(f"Убрать {subject} из Центра задач{scope}?\n\nПапки, файлы, репозитории и исходные чаты сохранятся."):return
+        if not self.confirm(f"Убрать {subject} из Центра задач{scope}?\n\nПапки, файлы, репозитории и исходные чаты сохранятся. Переписку можно вернуть из «Корзины» на этом компьютере."):return
         if target()!=(marker,name,keys):raise ValueError("Состав доски изменился. Проверьте выбор ещё раз.")
         detached=self.detach({marker})
         self.send("changed",projects=self.settings["projects"],cards={},detached=detached)
@@ -420,7 +499,12 @@ class Desk(Gtk.ApplicationWindow):
         if keys or projects!=names or new:self.changed(keys,detached)
         put("sync",rows)
         if response["conflicts"]:
-            self.send("notice",text="Одновременные правки. Сохранена первая версия поля. Другой вариант записан на Mac в журнал обмена.")
+            items=[dict(key="card-"+x["id"][1:],title=self.cards.get("card-"+x["id"][1:],{}).get("title","") or "Задача",
+                        field=x["field"],local=x["local"],shared=x["shared"])
+                   for x in response["conflicts"] if x.get("field") in ("title","stage","star","archive")
+                   and "card-"+x["id"][1:] in self.cards]
+            if items:self.send("conflicts",items=items[:20])
+            else:self.send("notice",text="Одновременные правки. Сохранена первая версия поля. Другой вариант записан на Mac в журнал обмена.")
         self.send("sync",state="Mac · "+date()[11:16])
 
     def import_sources(self):
@@ -462,6 +546,8 @@ class Desk(Gtk.ApplicationWindow):
         if action=="sync":self.sync();self.import_sources();return
         if action=="phone":return self.phone.panel()
         if action in ("removeProject","delete"):return self.remove_entry(m)
+        if action=="trash":return self.send("trash",items=self.trash_items())
+        if action=="restore":return self.restore(m["card"])
         if action=="clipboard":
             if m["command"] in ("Cut","Copy","Paste","SelectAll","Undo","Redo"):
                 self.view.execute_editing_command(m["command"])
@@ -506,6 +592,12 @@ class Desk(Gtk.ApplicationWindow):
         if action=="prefs":
             for k in ("selected","project","theme","width"):
                 if k in m:self.settings[k]=m[k]
+            if type(m.get("autoArchive")) is int and 0<=m["autoArchive"]<=365:
+                self.settings["autoArchive"]=m["autoArchive"]
+                put("settings",self.settings)
+                self.auto_archive()
+            if isinstance(m.get("ocTrust"),list):
+                self.settings["ocTrust"]=[v for v in m["ocTrust"] if isinstance(v,str) and v in oc.projects()][:50]
             put("settings",self.settings)
             return
         if action=="new":
@@ -528,6 +620,7 @@ class Desk(Gtk.ApplicationWindow):
             if k!=pk:return
             if action=="webInsert":self.sites.insert();return
             if action=="webSelection":self.sites.take_selection();return
+            if action=="webLast":self.sites.take_selection(last=True);return
             if action=="webCopy":
                 Gtk.Clipboard.get(chats.Gdk.SELECTION_CLIPBOARD).set_text(prompt,-1)
                 self.send("notice",text="Нажмите Ctrl + V в поле сообщения на сайте.")
@@ -594,7 +687,9 @@ class Desk(Gtk.ApplicationWindow):
             p=self.file(True)
             if p:
                 try:
-                    with p.open("x",encoding="utf-8") as f:f.write(text)
+                    if p.suffix.lower()==".docx":docx.write(p,text)
+                    else:
+                        with p.open("x",encoding="utf-8") as f:f.write(text)
                 except FileExistsError:raise ValueError("Такой файл существует. Выберите новое имя.")
                 self.send("notice",text="Сохранено в "+p.name)
             return
@@ -697,6 +792,7 @@ class Desk(Gtk.ApplicationWindow):
                 if field=="effort" and v not in ("",)+CODEX_EFFORTS:continue
                 if field=="codexModel" and not isinstance(v,str):continue
                 if field=="codexSpeed" and v not in ("","fast"):continue
+                if field=="stage" and v=="done" and c.get("stage")!="done":c["doneAt"]=date()
                 c[field]=v
             put(k,c)
             return
@@ -718,11 +814,13 @@ class Desk(Gtk.ApplicationWindow):
             self.sites.show(k,c["mode"],prompt,request)
             return
         mode=SIMPLE.get(c["mode"],c["mode"])
+        picked="Выбран по лимитам"
         if mode=="auto":
-            if time.time()-self.asof>=300:
-                self.refresh()
-                raise ValueError("Обновляем лимиты. Повторите запуск после обновления.")
-            mode="codex" if choose(self.limits,time.time())=="Codex" else "claude"
+            # Stale limits no longer block the start: use the last known figures, else Codex.
+            if time.time()-self.asof>=300:self.refresh()
+            try:mode="codex" if choose(self.limits,time.time())=="Codex" else "claude"
+            except ValueError:
+                mode="codex";picked="Выбран Codex · лимиты неизвестны"
         engines={"codex":["Codex"],"claude":["Claude Code"]}.get(mode,["Codex","Claude Code"])
         for engine in engines:
             if time.time()-self.asof<300 and any(r["general"] and r["remaining"]==0 and (not r["reset"] or r["reset"]>time.time()) for r in self.limits.get(engine,[])):
@@ -737,13 +835,13 @@ class Desk(Gtk.ApplicationWindow):
         if c["mode"] in SIMPLE:job["roles"]=[]
         if c["mode"]=="auto":
             job["roles"]=[]
-            self.event(k,dict(engine=engines[0],kind="Выбран по лимитам",at=time.time()))
+            self.event(k,dict(engine=engines[0],kind=picked,at=time.time()))
         def work():
             GLib.idle_add(self.started,k)
             Window.run(task,job)
         task.future=self.pool.submit(work)
 
-    def record(self,c,raw,user_text,text,refs,omitted=0):
+    def record(self,c,raw,user_text,text,refs,omitted=0,referred=0):
         files=c.get("materials",[])
         if c["events"] or c.get("started"):
             c.setdefault("original",c["text"])
@@ -784,7 +882,14 @@ class Desk(Gtk.ApplicationWindow):
         else:return False
         return True
 
+def open_card(app,k):
+    w=next(iter(app.get_windows()),None)
+    if not w:return
+    w.present()
+    if k in w.cards:w.update(k,True)
+
 def activate(app):
+    notify.install(app,lambda k:open_card(app,k))
     w=next(iter(app.get_windows()),None) or Desk(app)
     w.show_all()
     w.present()

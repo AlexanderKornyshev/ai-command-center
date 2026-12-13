@@ -19,6 +19,21 @@ class ChatContinuation(unittest.TestCase):
         self.assertFalse(c['materials'][0]['pending'])
         self.assertIn('Согласованное требование',c['text'])
 
+    def test_large_source_excerpt_is_referred_by_lines_for_opencode(self):
+        base=dict(project='example',repo='owner/example',base='main',sha='a'*40,after='')
+        big='\n'.join('строка %d'%i for i in range(900))
+        c=dict(self.card,materials=[excerpt(base,'big.md',big,1,900)])
+        req,prompt=compose(c,'Проверь файл',[])
+        self.assertEqual(req['referred'],1)
+        self.assertIn('big.md · строки 1–900',prompt)
+        self.assertNotIn('строка 500',prompt)
+        Desk.record(None,c,**req)
+        for mode in ('codex',):
+            c2=dict(self.card,mode=mode,materials=[excerpt(base,'big.md',big,1,900)])
+            req2,prompt2=compose(c2,'Проверь файл',[])
+            self.assertNotIn('referred',req2)
+            self.assertIn('строка 500',prompt2)
+
     def setUp(self):
         self.card = dict(original="Исходная задача", mode="opencode", title="Учебная карточка",
                          stage="review", draft="Доработай файл", text="Проверь",

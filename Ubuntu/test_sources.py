@@ -49,3 +49,17 @@ class Sources(unittest.TestCase):
         result=merge(left,base,right)
         self.assertEqual(result['rows'][k],dict(title='first',star='1'))
         self.assertEqual(result['conflicts'][0]['local'],'second')
+
+
+class MacHistory(unittest.TestCase):
+    def test_single_answer_keeps_old_format_and_history_is_bounded(self):
+        import sources as s
+        c=dict(events=[dict(engine="Codex",answer="Готово")])
+        self.assertEqual(s.history(c),"Codex · Готово")
+        c=dict(text="Шаг 2",events=[dict(engine="Claude Code",answer="Второй")],
+               turns=[dict(text="Шаг 1",events=[dict(engine="Codex",answer="Первый")])])
+        h=s.history(c)
+        self.assertLess(h.index("Первый"),h.index("Второй"))
+        self.assertIn("Поручение · Шаг 1",h)
+        big=dict(text="x",events=[dict(engine="Codex",answer="я"*50000)])
+        self.assertLessEqual(len(s.history(big)),30000)
