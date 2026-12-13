@@ -54,12 +54,24 @@ def main():
       const denied=show({...proof,verdict:'BLOCK'});
       if(denied.includes('Продолжить правки')||denied.includes('соответствуют заданию')||
           !denied.includes('отклонил'))throw Error('receipt takes precedence');
+      S.reportNotes={'Test not run.':'Тест не запускался.'};
+      const saved={role:'project-scout',state:'completed',report:'Test not run.'};
+      if(!show({sessions:[saved]}).includes('Тест не запускался.'))throw Error('missing Russian note');
+      sample.querySelector('.ocExcerpt').open=true;
+      if(!sample.innerText.includes(saved.report)||!sample.innerText.includes('Тест не запускался.'))throw Error('original lost');
+      sample.replaceChildren();
+      ocSessions(sample,{sessions:[{...saved,id:'test',model:'test'}]});
+      sample.querySelector('.ocSession').open=true;
+      if(!sample.innerText.includes('Тест не запускался.')||!sample.innerText.includes(saved.report))throw Error('role tab');
+      if(show({sessions:[{...saved,report:'Test not run. Updated.'}]}).includes('Тест не запускался.'))throw Error('stale note');
       if(!show({reason:'Нет подтверждения',reports:{'code-builder':'Сохранён отчёт'}}).includes('Сохранён отчёт'))
          throw Error('failure report');
       const read=show({completed:2,children:2,sessions:[{role:'chief-reviewer',state:'completed',report:'Итог чтения'}]},'Итог чтения');
       if(read.split('Итог чтения').length!==2)throw Error('duplicate read result');
       sample.remove();
-      key=undefined;S={settings:{},modes:{},cards:{}};
+      key=undefined;S={settings:{allModes:true},modes:{opencode:'OpenCode'},cards:{},
+        ocModels:{'gpt-6.1-terra':'claude-review'},ocCatalog:{engineers:['gpt-6.1-terra'],reviewers:['claude-review']},
+        codexModels:{'gpt-6.1-terra':{name:'Terra',efforts:[]}},claudeModels:{'claude-review':{name:'Sonnet',efforts:[]}}};
       const foot=node("div");
       document.body.append(foot);
       for (const mode of ["opencode","auto","peerReview","webGPT"]) {
@@ -68,6 +80,8 @@ def main():
         if (!foot.querySelector('.allModes:not([open]) #replyMode')) throw Error("picker missing");
         if (mode==='opencode' && foot.querySelector('.goalRow #ocAction')?.value!=='write')
           throw Error('access hidden');
+        if(mode==='opencode'&&(!foot.querySelector('.allModes>summary').textContent.includes('Terra → Sonnet')||
+           !foot.querySelector('.allModes #ocReviewer')||!foot.querySelector('.allModes #ocModel')))throw Error('hidden model choice');
         if (mode==='peerReview' && !foot.querySelector('.goalRow .aiSettings'))
           throw Error('roles hidden');
       }
@@ -84,7 +98,7 @@ def main():
     GLib.timeout_add_seconds(12, Gtk.main_quit)
     Gtk.main()
     assert messages and messages[-1].get("open") is True, messages
-    assert any(m["action"] == "prefs" and m.get("allModes") is True for m in messages)
+    assert any(m["action"] == "prefs" and m.get("modePanel") is True for m in messages)
     assert not any(m["action"] in ("development", "start", "ocConfirm") for m in messages)
 
 

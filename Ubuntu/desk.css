@@ -124,7 +124,6 @@ main{container-type:inline-size}
 .fieldCaption{color:var(--muted)}
 .modelControls select{border-color:var(--a);color:var(--a);font-weight:600}
 .accessLine{gap:6px 10px;font-size:13px}.fixedValue{color:var(--a);border:1px solid var(--line);border-radius:7px;padding:3px 9px;background:var(--panel)}
-.quickReplies{display:flex;flex-wrap:wrap;gap:6px}.quickReplies button.soft{padding:4px 10px;border-radius:7px;font-size:12.5px;border-color:var(--a);color:var(--a);background:transparent}
 
 .ocSessions{overflow-wrap:anywhere}
 .ocChat{margin:14px 0 20px;line-height:1.55}
@@ -175,12 +174,12 @@ main{container-type:inline-size}
 /* Only the editable card. Keep the editor, live sessions and confirmation dialogs unchanged. */
 .composer.draftControls{gap:4px;padding-top:5px;flex-shrink:0}
 .draftControls #materials:empty{display:none}
-.draftControls .line,.draftControls .quickReplies{gap:4px 6px}
+.draftControls .line{gap:4px 6px}
 .draftControls .modelControls{gap:4px}
 .draftControls .modelField{gap:5px;max-width:100%;flex-wrap:wrap}
 .draftControls .modelControls .fieldCaption{min-width:0}
 .draftControls .modelControls .line:has(.modelField)>.fieldCaption{min-width:82px}
-.draftControls select,.draftControls button,.draftControls .aiSettings,.draftControls .quickReplies button.soft{
+.draftControls select,.draftControls button,.draftControls .aiSettings{
  min-height:28px;padding:3px 7px;border-radius:6px;max-width:100%
 }
 .draftControls button{white-space:normal;overflow-wrap:anywhere}
@@ -200,7 +199,10 @@ main{container-type:inline-size}
 .draftControls .accessLine{column-gap:12px}
 .draftControls .replyRoles{padding:3px 8px;gap:2px 12px}
 .draftControls .projectLine #ocProject{flex:1 1 auto;width:auto}
-.draftControls .projectLine .accent{flex:4 1 214px}
+.draftControls .projectLine .accent{flex:1 1 124px}
+.draftControls .richDraft{height:74px;min-height:60px}
+.draftControls .draftActions{column-gap:5px}
+.draftControls .draftActions>.line{gap:4px}
 .draftControls .draftActions #runButton{margin-left:auto;min-height:30px;padding:4px 10px}
 .draftControls .draftNote{line-height:1.3}
 .draftControls .draftActions>.line{margin-left:auto;max-width:100%;justify-content:flex-end}
@@ -235,4 +237,5 @@ pre.devDiff{padding:0;overflow:auto;max-height:45vh;tab-size:3;margin:0}
 .goalRow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:2px 0 4px}
 .goalRow button.goal{padding:4px 12px;border-radius:14px}
 .goalHint{display:block;margin:0 0 6px}
-.allModes>summary{cursor:pointer;margin:2px 0 4px;font-size:.92em}
+.allModes>summary{cursor:pointer;font-size:13px;font-weight:600;line-height:20px;padding:3px 0;overflow-wrap:anywhere}
+.allModes[open]>*{margin-bottom:6px}

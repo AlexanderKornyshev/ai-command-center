@@ -2,8 +2,20 @@ import unittest
 from unittest.mock import Mock
 from desk import Desk, continuation_parts, shorten, compose
 from development import excerpt
+from opencode_jobs import REPORT_GUIDE
 
 class ChatContinuation(unittest.TestCase):
+    def test_role_language_only_in_preview_and_when_it_fits(self):
+        source="Добавь строку «Open the file»"
+        request,packet=compose(self.card,source,[])
+        self.assertIn(REPORT_GUIDE,packet)
+        self.assertTrue(packet.endswith(source))
+        self.assertEqual(request["raw"],source)
+        self.assertNotIn(REPORT_GUIDE,str(request))
+        self.assertNotIn(REPORT_GUIDE,compose(dict(self.card,mode="auto"),source,[])[1])
+        full="ю"*3000
+        self.assertEqual(compose(dict(mode="opencode",events=[]),full,[])[1],full)
+
     def test_pinned_plan_and_selected_lines_survive_history_compaction(self):
         base=dict(project='example',repo='owner/example',base='main',sha='a'*40,after='')
         c=dict(self.card,workPlan=dict(text='Согласованное требование',scope=base),

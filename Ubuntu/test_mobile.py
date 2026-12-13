@@ -16,6 +16,28 @@ import opencode_jobs as oc
 
 
 class Phone(unittest.TestCase):
+    def test_exact_local_note_in_phone_view_only(self):
+        text="No tests were run."
+        role=dict(role="project-scout",state="completed",report=text)
+        proof=dict(id="a"*32,commit="b"*40,verdict="REPAIR",sessions=[role])
+        self.c["events"]=[dict(engine="OpenCode",answer="Проверка",ocProof=proof)]
+        path=Path(self.home.name)/"report-notes.ru.json"
+        note="Тесты не запускались."
+        path.write_text(json.dumps({hashlib.sha256(text.encode()).hexdigest():note}))
+        self.d.report_notes=oc.report_notes(path,[self.c])
+        view=self.request("GET",self.path,{})
+        self.assertIn(note,view["messages"][-1]["text"])
+        self.assertIn(text,view["proof"]["sessions"][0]["report"])
+        self.assertEqual(role["report"],text)
+        self.assertEqual(view["proof"]["verdict"],"REPAIR")
+        role["report"]=text+" A new detail."
+        self.assertFalse(oc.report_notes(path,[self.c]))
+        self.assertNotIn(note,self.request("GET",self.path,{})["messages"][-1]["text"])
+        preview=self.request("POST",self.path+"/preview",self.params)
+        self.assertIn(oc.REPORT_GUIDE,preview["task"])
+        self.assertNotIn(note,preview["task"])
+        self.assertNotIn(text,preview["task"])
+
     def setUp(self):
         self.home=tempfile.TemporaryDirectory()
         self.addCleanup(self.home.cleanup)

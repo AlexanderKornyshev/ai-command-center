@@ -133,6 +133,31 @@ MAX_TASK_BYTES=16000
 # Worst case JSON escaping, plus the fixed project and approval envelope.
 MAX_CARD_BYTES=6*MAX_TASK_BYTES+8192
 
+# Visible in the preview only. Never rewrite a saved message or an approved job.
+REPORT_GUIDE=("Ведущий, передай каждой роли и соблюдай сам: в начале отчёта кратко и простыми словами "
+              "по-русски объясни, что выяснил или изменил, что проверил и что осталось. "
+              "Сохрани обязательный формат вердикта, язык файлов и цитат.\n\n")
+
+def report_notes(path,cards):
+    """Local reader's notes for exact historical reports. These are never job data."""
+    try:
+        notes=json.loads(path.read_text(encoding="utf-8"))
+    except (OSError,ValueError):
+        return {}
+    if not isinstance(notes,dict) or not notes:return {}
+    out={}
+    for c in cards:
+        for turn in [*c.get("turns",[]),c]:
+            proofs=[e["ocProof"] for e in turn.get("events",[]) if e.get("ocProof")]
+            for p in [*proofs,*turn.get("ocFailures",[])]:
+                texts=[r.get("report") for r in p.get("sessions",[]) if r.get("state")=="completed"]
+                for text in [*texts,*p.get("reports",{}).values()]:
+                    if not isinstance(text,str) or not text.strip():continue
+                    text=text.strip()
+                    note=notes.get(hashlib.sha256(text.encode()).hexdigest())
+                    if isinstance(note,str) and 0<len(note)<=500:out[text]=note
+    return out
+
 def request_limits(summary):
     """Only controller-advertised limits apply. A legacy controller has no per-job cap."""
     size=summary.get("opencode_task_max_bytes")

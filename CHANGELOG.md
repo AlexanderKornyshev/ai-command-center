@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.33 (build 56) · 2026-12-13
+
+- Group OpenCode models and task ordering in a disclosure. Keep access, project, selected models and publication visible. Insert templates into the draft without submitting.
+- Ask for short Russian reports in desktop and phone previews while preserving the required review format. Ubuntu can show local explanations of older reports with the original text.
+
 ## 0.7.32 (build 55) · 2026-12-13
 
 - Show OpenCode progress and role reports directly in the Ubuntu and Mac conversation, retaining technical details and original reports. Keep review status separate from GitHub actions.

@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.7.33",
+    "build": "56",
+    "publishedOn": "2026-12-13",
+    "changes": [
+      "Keep the OpenCode model pair visible in a compact panel. Ask every role for a short Russian explanation in the task preview."
+    ]
+  },
+  {
     "version": "0.7.32",
     "build": "55",
     "publishedOn": "2026-12-13",

@@ -413,6 +413,9 @@ struct UbuntuCardPanel: View {
     @ViewState private var consent: UbuntuConsent?
     @ViewState private var cancelJob: UbuntuJob?
     @ViewState private var development = false
+    @ViewState private var showModels = false
+    @ViewState private var editor = MessageEditor.Handle()
+    @ObservedObject private var templates = QuickReplies.shared
 
     private var reviewers: [String] {
         guard let catalog = settings?.catalog, catalog.engineers.contains(model) else { return [] }
@@ -584,40 +587,8 @@ struct UbuntuCardPanel: View {
             }
         }
     }
-    private var composer: some View {
-        VStack(alignment:.leading,spacing:6) {
-            HStack {
-                if let settings {
-                    Picker("Репозиторий Ubuntu",selection:Binding(get:{ project },set:{ value in
-                        if value != project { after = "" }
-                        project = value
-                    })) {
-                        Text("Выберите проект").tag("")
-                        ForEach(settings.projects,id:\.self) { Text($0).tag($0) }
-                    }
-                }
-                Button("Обновить") { Task { await refresh() } }
-                Button(card.ubuntuPlan?.scope == nil ? "Разработка" : "Разработка · план ✓") { development = true }
-                    .disabled(project.isEmpty || localBusy)
-                if loading { ProgressView().controlSize(.small) }
-            }
-            Picker("Доступ",selection:$write) {
-                Text("Только чтение").tag(false)
-                Text("Правки в отдельной ветке").tag(true)
-            }.onChange(of:write) { _,active in
-                if !active { after = "" }
-                else if after.isEmpty { after = card.ubuntuParent ?? "" }
-                resetModel()
-            }
-            if let job = acceptedStep, let id = job.id, predecessor != id {
-                Button(L("Продолжить правки в этом чате")) {
-                    guard let prior = job.preview, id == acceptedStep?.id else { return }
-                    project = prior.params.codex_project
-                    write = true
-                    after = id
-                    resetModel()
-                }
-            }
+    private var modelOptions: some View {
+        DisclosureGroup(isExpanded:$showModels) {
             Picker("Исполнитель",selection:$model) {
                 if models.isEmpty { Text("Нет доступных моделей").tag("") }
                 ForEach(models,id:\.self) { Text($0).tag($0) }
@@ -640,23 +611,74 @@ struct UbuntuCardPanel: View {
                     }.fixedSize()
                     TextField("ID предыдущего задания, если нужно",text:$after)
                 }
-                if !predecessor.isEmpty {
-                    Text(ubuntuHex(predecessor,32) ? "Job Manager дождётся ACCEPT и начнёт с проверенного коммита." : "Укажите ID задания Ubuntu из 32 символов.").font(.caption)
+            }
+        } label: {
+            let who = models.contains(model) ? model : "Выберите исполнителя"
+            Text("Модели · " + who + " → " + (selectedQA ?? "Выберите Claude"))
+                .foregroundStyle(selectedQA == nil || !models.contains(model) ? Color.orange : Color.primary)
+                .font(.callout).fixedSize(horizontal:false,vertical:true)
+        }
+    }
+    private var composer: some View {
+        VStack(alignment:.leading,spacing:6) {
+            HStack {
+                if let settings {
+                    Picker("Проект",selection:Binding(get:{ project },set:{ value in
+                        if value != project { after = "" }
+                        project = value
+                    })) {
+                        Text("Выберите проект").tag("")
+                        ForEach(settings.projects,id:\.self) { Text($0).tag($0) }
+                    }
+                }
+                Button("Обновить") { Task { await refresh() } }
+                Button(card.ubuntuPlan?.scope == nil ? "Разработка" : "Разработка · план ✓") { development = true }
+                    .disabled(project.isEmpty || localBusy)
+                if loading { ProgressView().controlSize(.small) }
+            }
+            Picker("Доступ",selection:$write) {
+                Text("Только чтение").tag(false)
+                Text("Правки в ветке GitHub без слияния").tag(true)
+            }.onChange(of:write) { _,active in
+                if !active { after = "" }
+                else if after.isEmpty { after = card.ubuntuParent ?? "" }
+                resetModel()
+            }
+            if let job = acceptedStep, let id = job.id, predecessor != id {
+                Button(L("Продолжить правки в этом чате")) {
+                    guard let prior = job.preview, id == acceptedStep?.id else { return }
+                    project = prior.params.codex_project
+                    write = true
+                    after = id
+                    resetModel()
                 }
             }
-            Text(chatRequest.hasContext ? "К поручению добавлены материалы из этого чата. Проверьте полный текст перед запуском." : "Введите поручение. Полный текст появится перед запуском.")
-                .font(.callout).foregroundStyle(.secondary)
-            TextEditor(text:$draft).frame(height:140).overlay(RoundedRectangle(cornerRadius:8).stroke(Color.hairline))
+            modelOptions
+            if !predecessor.isEmpty {
+                Text(ubuntuHex(predecessor,32) ? "После принятия правок по заданию " + String(predecessor.prefix(8)) : "В «Моделях» укажите ID задания Ubuntu из 32 символов.").font(.caption)
+            }
+            MessageEditor(text:$draft,handle:editor,lines:3...7)
+                .fixedSize(horizontal:false,vertical:true).padding(8)
+                .overlay(RoundedRectangle(cornerRadius:8).stroke(Color.hairline))
                 .onChange(of:draft) { _,text in
                     if text.isEmpty && card.ubuntuSource != nil { store.edit(card.id) { $0.ubuntuSource = nil } }
                     if text == "@", !project.isEmpty, !localBusy { draft = ""; development = true }
                 }
             HStack {
+                if !templates.items.isEmpty {
+                    Menu("Шаблоны") {
+                        ForEach(templates.items) { item in
+                            Button(item.title) { editor.insert(item.text) }.help(item.text)
+                        }
+                    }.fixedSize()
+                }
                 Text("\(chatRequest.text.utf8.count) из \(taskLimit) байт" + (chatRequest.shortened ? " · история сокращена" : "")).font(.caption)
                 Spacer()
-                Button("Проверить задание") { Task { await prepare() } }
+                Button("Проверить перед запуском") { Task { await prepare() } }
                     .buttonStyle(SolidButton()).disabled(!canPreview)
             }
+            Text((chatRequest.hasContext ? "С историей чата. " : "") + "Возможна оплата API. Перед отправкой откроется предпросмотр.")
+                .font(.caption).foregroundStyle(.secondary)
             if chatRequest.text.utf8.count > taskLimit { Text("Сократите новое поручение до доступного объёма.").foregroundStyle(.orange) }
             if !(card.draftDocuments ?? []).isEmpty { Text("Вложения Mac не входят в запрос. Вставьте нужную выдержку в сообщение.").font(.caption) }
             if localBusy { Text("Сначала завершите локальную задачу этой карточки.").foregroundStyle(.orange) }

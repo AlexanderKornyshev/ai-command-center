@@ -10,6 +10,9 @@ Mac and Android get the OpenCode list from Ubuntu. Confirm the repository and ba
 
 ## Working in the Ubuntu card
 
+- **Режимы и модели** — select the mode, engineer, reviewer and optional predecessor. The collapsed line shows the selection. «Шаблоны» inserts a saved phrase into the draft. «Проверить перед запуском» opens the preview.
+- The preview asks each role for a short Russian explanation where its output format allows one. If the task itself uses the available byte budget, the task takes priority. Optional local notes in the app data directory at report-notes.ru.json map the SHA-256 of a trimmed UTF-8 report to a Russian explanation of up to 500 characters. They are for display only. Open the report to see the original.
+
 - **Чат** — follow active roles and read the reports already returned by Job Manager. Expand a shortened entry to see the original. The verdict comes from the receipt, not the text of a report. «Сведения о задании» contains IDs, models and the receipt. «Продолжить правки в этом чате» prepares a draft based on the last eligible accepted write. Starting it still requires confirmation.
 - **Файлы, проверки и GitHub** — expand this section on a completed write. The client matches the GitHub commit tree against the saved review. CI is displayed separately for that exact SHA. Click a line number to draft a comment. A failing check can prepare a draft using its name and a limited excerpt from a failure annotation. Neither action submits the draft.
 - **Предложить изменения на GitHub** — appears below the files when the branch head still matches the reviewed commit and the verdict is not BLOCK. It opens a PR to the registered default branch with `gh api`, or shows the existing PR. It never merges. GitHub CLI needs write access to the repository. No PR is needed to continue the conversation.
@@ -32,7 +35,7 @@ Open a completed revision to review files, see CI or compare screenshots. A cont
 
 For a fresh Ubuntu install, run `Ubuntu/build.sh` with Swift available, then `Ubuntu/install.sh` as the desktop user. The installer refuses to overwrite an existing installation. The desktop requires Python 3.11 or newer with GTK 3 and WebKit2 4.1 bindings. Offline dictation is optional. After building, run `python3 -B -m unittest discover -s Ubuntu`. The OpenCode tests use fixtures and do not require an account.
 
-Run `xvfb-run -a python3 -B Tests/ubuntu-mode-menu.py` to check the four goals on the embedded WebKit page without starting a job. In the card, choose «Код». The access selector remains visible when «Другие режимы» is closed. Expand the menu and switch cards to check that the choice persists.
+Run `xvfb-run -a python3 -B Tests/ubuntu-mode-menu.py` to check the four goals on the embedded WebKit page without starting a job. In the card, choose «Код». The access selector remains visible when «Режимы и модели» is closed. Expand the menu and switch cards to check that the choice persists.
 
 On Apple Silicon, run `bash build.sh` with the Swift command line tools. Open a card and select OpenCode in the chat’s Mode menu. The preview includes the current instruction, the initial task, recent work and review comments. New text-only cards can begin in a website chat. Save the website answer in the card before switching to a local assistant. The exact preview is sent when confirmed. Refreshing the model list or previewing a task does not start a job. The Mac SSH account must have the Ubuntu client installed in its standard user directory and the controller must be running.
 

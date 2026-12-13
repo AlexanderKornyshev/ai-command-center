@@ -202,12 +202,14 @@ function ocSessions(parent,p,live=false){
   head.append(node('span','ocNo',String(i+1)),info,status);
   fold.append(head,node('small','ocId','Хеш сессии · '+r.id));
   if(p.reviewer===r.id)fold.append(node('small','accent','Проверка коммита · '+verdictText(p.verdict)));
-  fold.append(r.report?node('div','prose',r.report):node('small','','Отдельный отчёт не передан.'));
+  if(r.report)roleReport(fold,r.report,sessionNote(r,p));
+  else fold.append(node('small','','Отдельный отчёт не передан.'));
   list.append(fold)
  });
  for(const [role,text] of Object.entries(p.reports||{})){
   const item=node('details','stat');
-  item.append(node('summary','accent','Отчёт без ID сессии · '+role),node('div','prose',text));
+  item.append(node('summary','accent','Отчёт без ID сессии · '+(OC_WORK[role]?.[0]||role)));
+  roleReport(item,text);
   list.append(item)
  }
  if(list.childNodes.length)box.append(list);
@@ -235,6 +237,20 @@ const OC_WORK={
  'independent-qa':['Независимая проверка','Проверяет результат'],
  'release-auditor':['Проверка выпуска','Изучает готовность к выпуску']
 };
+function reportNote(text){
+ const notes=S.reportNotes;
+ return notes&&Object.hasOwn(notes,text.trim())?notes[text.trim()]:''
+}
+function sessionNote(r,p){
+ if(r.role!=='independent-qa'||!r.id||p.reviewer!==r.id)return reportNote(r.report);
+ return p.verdict==='ACCEPT'&&
+  /^ACCEPT\s+Diff matches the request\.(?:\s+Diff lines: [\d ,–-]+)?$/.test(r.report.trim())
+  ?'Изменения соответствуют заданию.':''
+}
+function roleReport(parent,text,note=reportNote(text)){
+ if(note)parent.append(node('p','',note),node('small','','Оригинал отчёта'));
+ parent.append(prose(text))
+}
 function ocWork(parent,p,live,answer){
  const rows=[...(p.sessions||[])];
  // Old reports identify a role but do not identify a particular session.
@@ -249,20 +265,22 @@ function ocWork(parent,p,live,answer){
   const step=node('div','ocStep '+(r.state||''));
   const title=node('b','',name);
   const reviewer=r.role==='independent-qa'&&r.id&&p.reviewer===r.id;
-  const standard=reviewer&&p.verdict==='ACCEPT'&&
-   /^ACCEPT\s+Diff matches the request\.(?:\s+Diff lines: [\d ,–-]+)?$/.test(text);
   const first=reviewer&&text.startsWith(p.verdict+'\n')?text.slice(p.verdict.length).trim()||text:text;
-  let preview=standard?'Изменения соответствуют заданию.':first.split(/\n\s*\n/)[0].replace(/\s+/g,' ');
-  if(report&&!standard&&!/[а-яё]/i.test(text)&&/[a-z]/i.test(text)&&!reviewer){
+  const note=report&&sessionNote(r,p);
+  const brief=first.replace(/^(?:[#*\s]*)(?:Краткий отчёт|Отчёт|Что проверено|Итог|Результат)[* :]*\s*\n+/i,'')
+   .replace(/\[([^\]\n]+)\]\([^\n)]*\)/g,'$1').replace(/^\s*[-*] /,'').replace(/^\*\*Completed\.\*\*\s*/,'');
+  let preview=note||brief.split(/\n\s*\n/)[0].replace(/\s+/g,' ')||text;
+  if(report&&!note&&!/[а-яё]/i.test(preview)&&/[a-z]/i.test(preview)&&!reviewer){
    const files=[...new Set(text.match(/(?:[\w.-]+\/)+[\w.-]+\.[a-z0-9]{1,10}\b/gi))].slice(0,3);
-   preview=files.length?'В отчёте упомянуты файлы '+files.join(', '):'Открыть отчёт в оригинале';
+   preview=files.length?'Отчёт на английском. Упомянуты файлы '+files.join(', '):'Открыть отчёт на английском';
   }
   if(preview.length>200)preview=preview.slice(0,195).replace(/\s+\S*$/,'')+'…';
   if(report&&preview!==text){
    const fold=node('details','ocExcerpt'),summary=node('summary');
    fold.dataset.part=(p.id||p.key)+'/'+(r.id||r.role);
    summary.append(title,node('span','',preview.replace(/\*\*|\x60/g,'')));
-   fold.append(summary,prose(text));step.append(fold)
+   summary.title='Показать полный отчёт';
+   fold.append(summary);roleReport(fold,text,note);step.append(fold)
   }else step.append(title,node('span','',text));
   work.append(step)
  }
@@ -349,7 +367,7 @@ function pageResult(x){
 }
 
 function queueTask(k){
- if(S.cards[k].mode==='opencode'){notice('Для OpenCode нажмите «Проверить задание».');details();return}
+ if(S.cards[k].mode==='opencode'){notice('Для OpenCode нажмите «Проверить перед запуском».');details();return}
  if(S.cards[k].mode.startsWith('web')){notice('Для обычного чата нажмите «Подготовить вопрос».');details();return}
  if(!S.cards[k].draft?.trim()){notice('Введите поручение. Затем отправьте его в очередь.');pick(k);return}
  const d=modal('Отправить задачу в очередь?');
@@ -471,16 +489,20 @@ function showMenu(target,x,y,keyboard=false){
   if(pid)choices.push(['Новая задача…',()=>create()]);
   choices.push(['Новый проект…',newProject],['Обновить доску',()=>$('update').click()],['Статистика',statistics])
  }
+ openChoices(choices,x,y,keyboard&&!input)
+}
+function openChoices(choices,x,y,focus){
+ closeMenu();
  if(!choices.length)return;
  const menu=node('div','contextMenu');menu.id='contextMenu';menu.setAttribute('role','menu');
  menu.onmousedown=e=>e.preventDefault();
- for(const [label,action,cls] of choices){
-  const b=btn(label,()=>{closeMenu();action()},cls);b.setAttribute('role','menuitem');menu.append(b)
+ for(const [label,action,cls,hint] of choices){
+  const b=btn(label,()=>{closeMenu();action()},cls,hint);b.setAttribute('role','menuitem');menu.append(b)
  }
  ($('modal').open?$('modal'):document.body).append(menu);
  menu.style.left=Math.max(6,Math.min(x,innerWidth-menu.offsetWidth-6))+'px';
  menu.style.top=Math.max(6,Math.min(y,innerHeight-menu.offsetHeight-6))+'px';
- if(keyboard&&!input)menu.firstChild.focus()
+ if(focus)menu.firstChild.focus()
 }
 document.addEventListener('contextmenu',e=>{e.preventDefault();showMenu(e.target,e.clientX,e.clientY)});
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('#contextMenu'))closeMenu()},true);
@@ -979,6 +1001,11 @@ function ocModels(c,foot){
    line.append(button)
   }
  }
+ const engineer=picker.selectedOptions[0]?.text||'Выберите исполнителя';
+ const qa=prior||routes[chosen];
+ const reviewer=qa?name(qa):'Выберите Claude';
+ return engineer+' → '+reviewer+(picker.value&&picker.dataset.ready!=='true'&&qa?' · пара недоступна':'')+
+  (write&&c.ocAfter?' · после '+c.ocAfter.slice(0,8):'')
 }
 function modeControls(c,foot){
  const current=scenario(c.mode);
@@ -1006,7 +1033,6 @@ function modeControls(c,foot){
  }
  foot.append(goalRow);
  const hint=goals.find(g=>g[1]===current);
- if(hint)foot.append(node('small','muted goalHint',hint[2]));
  const picker=select({},current,choose,'Режим работы');
  picker.id='replyMode';
  const groups=[
@@ -1021,30 +1047,32 @@ function modeControls(c,foot){
   picker.append(group)
  }
  picker.value=current;
- const label=node('label','',hint?'Все режимы':'Режим');label.htmlFor=picker.id;
+ const label=node('label','','Режим');label.htmlFor=picker.id;
  // Keep the native dropdown and let the selected mode wrap even on a narrow card.
  const mode=node('span','modeSelect'),caption=node('span','',picker.selectedOptions[0]?.text||'');
  caption.setAttribute('aria-hidden','true');mode.append(caption,picker);
  const config=row(label,mode);config.classList.add('answerControls');
- if(hint){
-  const more=node('details','allModes'),sum=node('summary','muted','Другие режимы');
-  // The desk uses load_html without an origin. Keep preferences in the desktop app.
-  more.open=S.settings.allModes===true;
-  more.ontoggle=()=>{
-   if(more.isConnected&&more.open!==(S.settings.allModes===true))prefs({allModes:more.open})
-  };
-  more.append(sum,config);foot.append(more)
- }else foot.append(config);
- // Only the mode picker is collapsible. Keep the current access level visible.
- const controls=hint?goalRow:config;
+ const more=node('details','allModes'),sum=node('summary','accent','Режимы и модели · '+caption.textContent);
+ // This panel also contains models and task ordering. Start it collapsed
+ // independently of the old preference for the mode picker alone.
+ more.open=S.settings.modePanel===true;
+ more.ontoggle=()=>{
+  if(more.isConnected&&more.open!==(S.settings.modePanel===true))prefs({modePanel:more.open})
+ };
+ more.append(sum,config);
+ if(hint)more.append(node('small','muted goalHint',hint[2]));
+ foot.append(more);
  if(current==='opencode'){
   const access=select({read:'Только чтение',write:'Изменить файлы'},c.ocWrite===true?'write':'read',
    v=>{edit({ocAfter:v==='write'?(c.originJob||''):'',ocWrite:v==='write',ocModel:v==='write'&&c.ocModel==='gpt-6-luna'?'':c.ocModel||''});details()},'Действие OpenCode');
-  access.id='ocAction';access.setAttribute('aria-label','Доступ OpenCode');controls.append(row(node('span','fieldCaption','Доступ'),access));ocModels(c,foot);return
+  access.id='ocAction';access.setAttribute('aria-label','Доступ OpenCode');goalRow.append(row(node('span','fieldCaption','Доступ'),access));
+  sum.textContent='Режимы и модели · OpenCode · '+ocModels(c,more);
+  if(more.querySelector('#ocModel').dataset.ready!=='true')sum.className='amber';
+  return
  }
  if(current.startsWith('web')){config.append(node('small','accent','Модель на сайте'));return}
  if(!['simpleCodex','auto'].includes(current))
-  controls.append(btn('Роли · '+agentRoles(c).length,()=>agentOptions(c),'aiSettings','Выбрать помощников Claude Code'));
+  goalRow.append(btn('Роли · '+agentRoles(c).length,()=>agentOptions(c),'aiSettings','Выбрать помощников Claude Code'));
  const models=node('div','modelControls');let line;
  const engineRow=name=>{line=row(node('span','fieldCaption',name));models.append(line)};
  const field=(name,id,opts,value,change,hint)=>{
@@ -1077,7 +1105,10 @@ function modeControls(c,foot){
    line.lastChild.title='Ускорение расходует лимит быстрее'
   }
  }
- foot.append(models);
+ more.append(models);
+ const selected=id=>models.querySelector('#'+id)?.selectedOptions[0]?.text;
+ const engines=[selected('codexModel'),selected('replyModel')].filter(Boolean);
+ if(engines.length)sum.textContent+=' · '+engines.join(' / ');
 
 }
 const EFFORTS={low:'Низкое',medium:'Среднее',high:'Высокое',xhigh:'Очень высокое',max:'Максимальное'};
@@ -1097,10 +1128,14 @@ function insertReply(t){
 }
 function replyTitle(r){const l=(r.label||'').trim();if(l)return l;const line=r.text.trim().split('\n')[0];return line.length>30?line.slice(0,29).trim()+'…':line}
 function quickReplies(){
- const bar=node('div','quickReplies');
- for(const r of S.replies||[]){const b=btn(replyTitle(r),()=>insertReply(r.text),'soft',r.text);bar.append(b)}
- bar.append(btn('✎',editReplies,'bare','Изменить готовые сообщения'));
- return bar
+ const button=btn('Шаблоны ▴',e=>{
+  const box=button.getBoundingClientRect();
+  const choices=(S.replies||[]).map(r=>[replyTitle(r),()=>insertReply(r.text),'',r.text]);
+  choices.push(['Изменить шаблоны…',editReplies,'accent']);
+  openChoices(choices,box.left,box.top,e.detail===0)
+ },'bare accent','Вставить готовое сообщение в черновик');
+ button.setAttribute('aria-haspopup','menu');
+ return button
 }
 // Every OpenCode receipt and failure kept on this desk, searchable by job ID, project or title.
 function jobHistory(query=''){
@@ -1127,7 +1162,7 @@ function help(){
  const d=modal('Как начать');
  d.append(prose([
   '1. Слева выберите проект и нажмите «＋ Новая задача».',
-  '2. Под полем ввода выберите, что нужно: «Ответ», «Документ», «Код» или «Сайт».',
+  '2. Над полем ввода выберите «Ответ», «Документ», «Код» или «Сайт». Для точного выбора откройте «Режимы и модели».',
   '3. Напишите поручение и нажмите Ctrl + Enter. Результат появится в «Чате».',
   '',
   'Ответ — быстрый ответ Codex или Claude Code, выбор по остатку лимитов.',
@@ -1172,7 +1207,7 @@ function conflicts(items){
  }
 }
 function editReplies(){
- const d=modal('Готовые сообщения'),ta=node('textarea');
+ const d=modal('Шаблоны сообщений'),ta=node('textarea');
  ta.style.cssText='width:100%;height:30vh;padding:10px';
  ta.value=(S.replies||[]).map(r=>(r.label?r.label+' | ':'')+r.text.replace(/\n/g,' ')).join('\n');
  d.append(node('p','muted','Одно сообщение на строку. Подпись кнопки — до знака «|», иначе начало фразы. До 40 сообщений.'),ta,
@@ -1336,7 +1371,7 @@ function details(){
   const selected=String(window.getSelection()||'');
   post('save',{text:selected||(tab===2?file(c):!c.events.length&&tab===0?input.value:body.innerText)||input.value})
  },'','Сохранить выделение или содержимое вкладки в новый файл');
- const label=oc?'Проверить задание':site?'Подготовить вопрос':S.busy.filter(k=>!S.cards[k]?.oc).length>=2?'В очередь':simple?'Отправить':'Выполнить поручение';
+ const label=oc?'Проверить перед запуском':site?'Подготовить вопрос':S.busy.filter(k=>!S.cards[k]?.oc).length>=2?'В очередь':simple?'Отправить':'Выполнить поручение';
  const run=btn(label,()=>{
   flush();tab=0;
   // As in the original: an empty message asks the agents to take the task apart first.
@@ -1365,19 +1400,25 @@ function details(){
   const current=c.ocProject??S.settings.projects[c.project];
   const picker=select(choices,S.ocProjects.includes(current)?current:'',id=>{edit({ocProject:id,ocAfter:''});details()},'Проект Dev MCP');
   picker.id='ocProject';run.disabled=!picker.value||$('ocModel')?.dataset.ready!=='true';
-  const project=row(node('small','','Репозиторий Ubuntu'),picker);project.classList.add('projectLine');foot.append(project);
-  if(c.ocWrite===true)project.append(node('small','accent','Правки и проверка в отдельной ветке GitHub. Без слияния.'));
-  note.textContent='До '+format(S.ocLimits?.taskBytes||6000)+' байт с контекстом. Возможна оплата API.';
+  const project=row(node('small','','Проект'),picker);project.classList.add('projectLine');foot.append(project);
+  if(c.ocWrite===true)project.append(node('small','accent','Ветка на GitHub без слияния'));
+  note.textContent='До '+format(S.ocLimits?.taskBytes||6000)+' байт · возможна оплата API. Перед отправкой откроется предпросмотр.';
+  // Only fold a redundant result. Never hide a pending plan, a failure or a live state.
+  const proof=c.events.at(-1)?.ocProof;
+  if(tab===0&&!planStatus&&proof&&c.status==='OpenCode · '+(VERDICTS[proof.verdict]?.[0]||'результат подтверждён')){
+   state.classList.add('lastResult');modes.querySelector('.allModes').append(state)
+  }
  }
  foot.classList.add('draftControls');
+ if(!site)shortcuts.append(quickReplies());
  shortcuts.classList.add('draftActions');shortcuts.append(row(save,run));
  if(allTurns(c).some(t=>answers(t).length)){
   const version=allTurns(c).some(t=>file(t));
-  note.textContent='В запрос войдут исходное поручение, '+(version?'последняя версия файла и ':'')+'ответы из чата. '+note.textContent;
+  note.textContent=(oc?'С историей чата'+(version?' и файлом':'')+' · ':'В запрос войдут исходное поручение, '+(version?'последняя версия файла и ':'')+'ответы из чата. ')+note.textContent;
  }
  if(oc&&!$('ocProject').value)note.textContent='Выберите репозиторий Ubuntu. '+note.textContent;
  note.className='draftNote';
- foot.append(files,input);if(!site)foot.append(quickReplies());foot.append(shortcuts,note);materials();
+ foot.append(files,input,shortcuts,note);materials();
  if(tab===0){
   // Keep the latest result on screen even on the first turn. For a long
   // report start at its heading instead of jumping to the technical footer.
@@ -1399,7 +1440,9 @@ function receive(x){
   S.ocCatalog=x.ocCatalog;S.claudeModels=x.claudeModels;S.codexModels=x.codexModels;S.ocModels=x.ocModels;S.ocSpecialists=x.ocSpecialists;S.ocChains=x.ocChains;S.ocLimits=x.ocLimits;
   const controls=$('modeChoices');
   if(controls&&card()){
+   const state=controls.querySelector('.lastResult');
    controls.replaceChildren();modeControls(card(),controls);
+   if(state)controls.querySelector('.allModes').append(state);
    if($('ocProject'))$('runButton').disabled=!$('ocProject').value||$('ocModel')?.dataset.ready!=='true'
   }
  }else if(x.event==='limits'){quota=x.limits;asof=x.asof;$('refresh').disabled=false;renderLimits()}

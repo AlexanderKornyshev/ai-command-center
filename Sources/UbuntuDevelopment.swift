@@ -18,6 +18,13 @@ extension Card {
         if let plan = ubuntuPlan, let s = plan.scope {
             message = "Согласованный план · \(s.repo) · \(s.sha)\n\(plan.text)\n\n" + original
         }
+        // Include the reporting preference in both the exact preview and the
+        // confirmation check. A full-size user message always takes priority.
+        let guide = "Ведущий, передай каждой роли и соблюдай сам: в начале отчёта кратко и простыми словами по-русски объясни, что выяснил или изменил, что проверил и что осталось. Сохрани обязательный формат вердикта, язык файлов и цитат.\n\n"
+        if !message.trim.isEmpty, (guide + message.trim).utf8.count <= limit {
+            let guided = CardChatRequest(card:self,message:guide + message.trim,limit:limit)
+            if guided.text.utf8.count <= limit { return guided }
+        }
         return CardChatRequest(card:self,message:message,limit:limit)
     }
 
