@@ -18,6 +18,13 @@ extension Card {
         if let plan = ubuntuPlan, let s = plan.scope {
             message = "Согласованный план · \(s.repo) · \(s.sha)\n\(plan.text)\n\n" + original
         }
+        // Include the reporting preference in both the exact preview and the
+        // confirmation check. A full-size user message always takes priority.
+        let guide = "Ведущий, передай каждой роли и соблюдай сам: в начале отчёта кратко и простыми словами по-русски объясни, что выяснил или изменил, что проверил и что осталось. Сохрани обязательный формат вердикта, язык файлов и цитат.\n\n"
+        if !message.trim.isEmpty, (guide + message.trim).utf8.count <= limit {
+            let guided = CardChatRequest(card:self,message:guide + message.trim,limit:limit)
+            if guided.text.utf8.count <= limit { return guided }
+        }
         return CardChatRequest(card:self,message:message,limit:limit)
     }
 
@@ -374,17 +381,18 @@ struct UbuntuDevelopment: View {
         Text(L("Что дальше") + " · " + OpenCodeVerdict.hint(p.verdict))
         if r.head != r.sha { Text(r.head == nil ? "Текущая версия ветки неизвестна." : "Ветка изменилась после ревью.").foregroundStyle(.orange) }
         if let pr = published ?? r.pr, let url = PullTarget.link(r.repo,pr.number) {
-            Link("PR #\(pr.number) · \(pr.state)",destination:url)
+            Link("Запрос на слияние №\(pr.number) · \(pr.state)",destination:url)
             if pr.existed == true { Text(L("Этот PR уже существует.")).font(.caption) }
         } else if PullTarget.allowed(p.verdict,commit:p.commit,sha:r.sha,head:r.head),
                   PullTarget.link(r.repo,1) != nil {
-            HStack {
-                TextField(L("Название PR"),text:$pullTitle)
-                Button(L("Создать PR")) { confirmPull = true }
+            DisclosureGroup("Предложить изменения на GitHub") {
+                Text("Это откроет запрос на слияние (PR). Основная версия останется без изменений.").font(.caption)
+                TextField("Название запроса",text:$pullTitle)
+                Button("Проверить предложение") { confirmPull = true }
                     .disabled(pullTitle.trim.isEmpty || pullTitle.count > 120 || working)
-            }.alert(L("Опубликовать PR на GitHub?"),isPresented:$confirmPull) {
+            }.alert("Отправить запрос на слияние на GitHub?",isPresented:$confirmPull) {
                 Button(L("Отмена"),role:.cancel) {}
-                Button(L("Создать PR")) { requestPull(p,r) }
+                Button("Отправить запрос") { requestPull(p,r) }
             } message: { Text(r.repo + "\n" + p.commit + "\n" + pullTitle.trim + "\n" + L("Слияния не будет.")) }
         }
         ForEach(r.ci.items.indices,id:\.self) { i in

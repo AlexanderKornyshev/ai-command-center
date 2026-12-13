@@ -248,3 +248,27 @@ html[data-theme="light"] .issue { color:#a23513; }
 #card .bar-line:has(#dev-actions:not([hidden])) {flex-wrap:wrap;gap:6px}
 #card .bar-line:has(#dev-actions:not([hidden])) #card-agent {flex-basis:95px;overflow-wrap:normal}
 #dev-content a{color:var(--pine)}
+
+/* Paired Ubuntu app. Keep access and destination visible even with models folded. */
+.ubuntu-card .bar { padding-block:calc(6px + env(safe-area-inset-top)) 8px; gap:3px; }
+.ubuntu-card #card-title { font-size:17px; }
+.ubuntu-card #dev-actions { min-height:40px; padding:6px 9px; }
+.ubuntu-card .composer { padding:7px 12px calc(7px + env(safe-area-inset-bottom)); }
+.ubuntu-card #job-options .bar-line { gap:7px; }
+.ubuntu-card #job-options select { min-height:40px; padding:7px 6px; font-size:14px; }
+.ubuntu-card #access { flex:0 1 auto; max-width:49%; color:var(--pine); }
+.ubuntu-card #settings { margin:0; }
+.ubuntu-card #settings summary { padding:8px 0 6px; font-size:14px; overflow-wrap:anywhere; }
+.ubuntu-card #settings label { margin:3px 0 9px; }
+.ubuntu-card #job-cost { margin:0 0 6px; font-size:12px; }
+.ubuntu-card #input { display:block; min-height:44px; }
+.ubuntu-card .actions { margin-top:7px; gap:6px; }
+.ubuntu-card .actions button { padding:7px; min-height:44px; font-size:14px; }
+.ubuntu-card #report.in-chat { border:0; background:none; padding:0; margin:0; }
+.ubuntu-card #report.in-chat>details { margin:0; }
+.ubuntu-card #report.in-chat>details>summary { padding:10px 0; }
+@media(max-height:520px) {
+    .ubuntu-card .bar { gap:0; padding-bottom:3px; }
+    .ubuntu-card #card-title { -webkit-line-clamp:1; font-size:15px; }
+    .ubuntu-card #messages { padding-block:4px; }
+}

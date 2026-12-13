@@ -127,6 +127,8 @@ def compose(c,text,refs,limit=oc.LEGACY_BYTES):
     # A title the owner typed is part of the task; one derived from the message is not repeated.
     if not topic and c.get("title") and c["title"] not in (c.get("original") or c.get("text") or "")+"\n"+text:
         topic="Тема карточки: "+c["title"]+"\n"
+    if c["mode"]=="opencode" and text.strip() and len((oc.REPORT_GUIDE+topic+text).encode())<=limit:
+        topic=oc.REPORT_GUIDE+topic
     original_size=sum(len((l+b+"\n").encode()) for l,b,_ in parts)
     shorten(parts, len((topic+"Новое поручение:\n"+text).encode()),
             limit if c["mode"]=="opencode" else 180000)
@@ -218,6 +220,7 @@ class Desk(Gtk.ApplicationWindow):
                 put(p.stem,c)
             self.cards[p.stem]=c
         self.stages={k:(c.get("stage"),c.get("status")) for k,c in self.cards.items()}
+        self.report_notes=oc.report_notes(HOME/"report-notes.ru.json",self.cards.values())
         self.oc=oc.Jobs(self,GLib)
         self.dictation=dictation.Recorder(self,GLib)
         self.phone=PhoneAccess(self,HOME,compose,GLib)
@@ -285,6 +288,7 @@ class Desk(Gtk.ApplicationWindow):
         self.oc.limits=limits or oc.request_limits({})
         self.oc.models=routes
         self.oc.specialists=specialists
+        self.oc.chains=chains
         self.send("models",codexModels=models,claudeModels=claude_models(),ocModels=routes,ocCatalog=self.oc.catalog,ocSpecialists=specialists,ocChains=chains,ocLimits=self.oc.limits)
 
     def service_key(self):
@@ -537,7 +541,7 @@ class Desk(Gtk.ApplicationWindow):
             images={}
             for k,name in [(DEV,"development"),(EDIT,"marketing")]:
                 images[k]="data:image/jpeg;base64,"+base64.b64encode((HERE.parent/"Resources/Portraits"/(name+".jpg")).read_bytes()).decode()
-            self.send("init",settings=self.settings,cards=self.cards,images=images,defaults=DEFAULTS,
+            self.send("init",settings=self.settings,cards=self.cards,images=images,defaults=DEFAULTS,reportNotes=self.report_notes,
                       roles=ROLES,modes=MODES,ocProjects=oc.projects(),projectLabels=self.cfg.get("project_labels",{}),
                       examples=EXAMPLES,busy=self.locked(),
                       codexModels=codex_models(),claudeModels=claude_models(),replies=self.replies(),dictation=dictation.available())
@@ -594,8 +598,8 @@ class Desk(Gtk.ApplicationWindow):
         if action=="prefs":
             for k in ("selected","project","theme","width"):
                 if k in m:self.settings[k]=m[k]
-            if isinstance(m.get("allModes"),bool):
-                self.settings["allModes"]=m["allModes"]
+            if isinstance(m.get("modePanel"),bool):
+                self.settings["modePanel"]=m["modePanel"]
             if type(m.get("autoArchive")) is int and 0<=m["autoArchive"]<=365:
                 self.settings["autoArchive"]=m["autoArchive"]
                 put("settings",self.settings)

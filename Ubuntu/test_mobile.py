@@ -16,6 +16,28 @@ import opencode_jobs as oc
 
 
 class Phone(unittest.TestCase):
+    def test_exact_local_note_in_phone_view_only(self):
+        text="No tests were run."
+        role=dict(role="project-scout",state="completed",report=text)
+        proof=dict(id="a"*32,commit="b"*40,verdict="REPAIR",sessions=[role])
+        self.c["events"]=[dict(engine="OpenCode",answer="Проверка",ocProof=proof)]
+        path=Path(self.home.name)/"report-notes.ru.json"
+        note="Тесты не запускались."
+        path.write_text(json.dumps({hashlib.sha256(text.encode()).hexdigest():note}))
+        self.d.report_notes=oc.report_notes(path,[self.c])
+        view=self.request("GET",self.path,{})
+        self.assertIn(note,view["messages"][-1]["text"])
+        self.assertIn(text,view["proof"]["sessions"][0]["report"])
+        self.assertEqual(role["report"],text)
+        self.assertEqual(view["proof"]["verdict"],"REPAIR")
+        role["report"]=text+" A new detail."
+        self.assertFalse(oc.report_notes(path,[self.c]))
+        self.assertNotIn(note,self.request("GET",self.path,{})["messages"][-1]["text"])
+        preview=self.request("POST",self.path+"/preview",self.params)
+        self.assertIn(oc.REPORT_GUIDE,preview["task"])
+        self.assertNotIn(note,preview["task"])
+        self.assertNotIn(text,preview["task"])
+
     def setUp(self):
         self.home=tempfile.TemporaryDirectory()
         self.addCleanup(self.home.cleanup)
@@ -36,6 +58,22 @@ class Phone(unittest.TestCase):
         p=patch.object(oc,"projects",return_value=["dev-mcp"])
         p.start()
         self.addCleanup(p.stop)
+
+    def test_write_shows_reports_in_chat_without_rewriting_receipt(self):
+        proof=dict(id='a'*32,commit='b'*40,reviewer='qa',verdict='ACCEPT',sessions=[
+            dict(role='code-builder',state='completed',report='Обновил памятку.'),
+            dict(role='independent-qa',state='completed',id='qa',report='ACCEPT\nDiff matches the request.\nDiff lines: 1-3')])
+        self.c["events"]=[dict(engine='OpenCode',answer='Создать PR',ocProof=proof)]
+        result=self.request("GET",self.path,{})
+        self.assertTrue(result['proof']['inChat'])
+        chat=result['messages'][-1]['text']
+        self.assertIn('Обновил памятку.',chat)
+        self.assertIn('Изменения соответствуют заданию.',chat)
+        self.assertNotIn('Создать PR',chat)
+        self.assertNotIn('inChat',proof)
+        proof['verdict']='BLOCK'
+        self.assertIn('отклонил',mobile.phone_write_summary(proof))
+        self.assertNotIn('соответствуют заданию',mobile.phone_write_summary(proof))
 
     def test_preview_budget_and_longer_message_are_per_job(self):
         self.d.oc.limits=oc.request_limits(dict(opencode_task_max_bytes=16000,opencode_max_calls=12))
@@ -208,6 +246,55 @@ class Phone(unittest.TestCase):
             self.assertEqual(next_card["originJob"],proof["id"])
             self.assertNotIn("oc",next_card)
             self.d.oc.act.assert_not_called()
+
+    def test_same_chat_requires_current_accepted_source_and_explicit_publication(self):
+        key="acc-write-"+"2"*32
+        dest=dict(repo="owner/repo",base="main",root="/registered")
+        proof=dict(project="dev-mcp",id="1"*32,key=key,repo=dest["repo"],state="completed",reviewer="7"*64,
+                   commit="a"*40,tree="b"*40,branch=oc.branch(key),verdict="ACCEPT")
+        self.c["events"]=[dict(engine="OpenCode",answer="Принято",ocProof=proof)]
+        def step():return self.request("GET",self.path,{})["continueFrom"]
+        self.assertIsNone(step())
+        self.d.oc.chains=True
+        prior=step()
+        write=dict(self.params,write=True,model=oc.WRITE_MODEL,continueFrom=prior)
+        scope=dict(project="dev-mcp",repo=dest["repo"],base="main",sha=proof["commit"],after=proof["id"])
+        def preview(body):return self.request("POST",self.path+"/preview",body)
+        with patch.object(oc,"destination",return_value=dest):
+            for bad in [dict(write,write=False),dict(write,project="other"),
+                        dict(write,continueFrom=dict(prior,tree="f"*40)),
+                        dict(write,source=dict(scope,sha="e"*40))]:
+                with self.assertRaises(ValueError):preview(bad)
+            for verdict in ("BLOCK","REPAIR"):
+                proof["verdict"]=verdict
+                self.assertIsNone(step())
+                with self.assertRaises(ValueError):preview(write)
+            proof["verdict"]="ACCEPT"
+            self.assertEqual(preview(dict(write,continueFrom=None))["base"],"main")
+            p=preview(write)
+            self.assertEqual(p["base"],proof["commit"])
+            self.assertEqual(p["continueFrom"],prior)
+            req=dict(paid=True,token=p["token"],publish=dest["repo"])
+            proof["verdict"]="BLOCK"
+            with self.assertRaises(ValueError):self.request("POST",self.path+"/start",req)
+            proof["verdict"]="ACCEPT"
+            with self.assertRaises(ValueError):self.request("POST",self.path+"/start",dict(req,publish="other"))
+            self.d.oc.act.assert_not_called()
+            req["token"]=preview(write)["token"]
+            self.request("POST",self.path+"/start",req)
+            self.assertEqual(self.c["oc"]["body"]["opencode_after"],proof["id"])
+            self.assertEqual(self.c["oc"]["binding"],scope)
+            self.d.oc.act.assert_called_once_with(self.k,"prepare")
+            self.assertEqual(len(self.d.cards),1)
+
+    def test_older_failure_notes_are_separate_from_current_proof(self):
+        self.d.report_notes={"Earlier":"Не удалось проверить источник."}
+        self.c["ocFailures"]=[dict(id="f"*32,reason="Остановка",sessions=[
+            dict(role="fact-checker",state="completed",report="Earlier")])]
+        self.c["events"]=[dict(engine="OpenCode",answer="Ответ",ocProof=dict(id="e"*32))]
+        view=self.request("GET",self.path,{})
+        self.assertEqual(view["earlierNotes"],[dict(role="fact-checker",text="Не удалось проверить источник.")])
+        self.assertNotIn("Не удалось",str(view["proof"])+str(view["messages"]))
 
     def test_read_only_request_loses_access_on_revocation(self):
         server=object()

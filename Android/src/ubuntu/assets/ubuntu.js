@@ -2,7 +2,7 @@
 // Direct Android transport. Only the native Activity sees the pairing key.
 window.UbuntuPhone = (() => {
     const pending = new Map(), drafts = new Map(), sourceScopes = new Map();
-    const names = {'chief-reviewer':'Ведущий','project-scout':'Анализ проекта','code-builder':'Разработка',
+    const names = {'chief-reviewer':'Ведущий','project-scout':'Анализ проекта','code-builder':'Разработчик',
         'independent-qa':'Независимая проверка','research-analyst':'Исследование','fact-checker':'Проверка фактов',
         'release-auditor':'Аудит выпуска'};
     const stages = {running:'Работает',completed:'Готово',interrupted:'Прервано',unknown:'Нет данных',
@@ -173,14 +173,23 @@ window.UbuntuPhone = (() => {
         });
         node('input').addEventListener('input',()=>{if(state.cardID)drafts.set(state.cardID,node('input').value)});
         node('thread').insertAdjacentHTML('afterend','<div id="report" hidden></div>');
-        node('input').insertAdjacentHTML('beforebegin','<details id="settings"><summary id="mode-label"></summary>'+
-            '<label>Проект на Ubuntu<select id="target"></select></label><div class="bar-line">'+
-            '<select id="access" aria-label="Доступ"><option value="read">Чтение</option><option value="write">Правки</option></select>'+
-            '<select aria-label="Модель" id="model"></select></div><label id="review-field">Claude для ревью <select id="review-choice"></select></label><p class="note" id="reviewer"></p></details>');
+        node('card').classList.add('ubuntu-card');
+        node('input').insertAdjacentHTML('beforebegin','<div id="job-options"><div class="bar-line">'+
+            '<select aria-label="Проект на Ubuntu" id="target"></select>'+
+            '<select id="access" aria-label="Доступ"><option value="read">Чтение</option><option value="write">Правки</option></select></div>'+
+            '<details id="settings"><summary id="mode-label"></summary>'+
+            '<label>Исполнитель<select id="model"></select></label><label id="review-field">Независимая проверка <select id="review-choice"></select></label>'+
+            '<p class="note" id="reviewer"></p></details><p class="note" id="job-cost"></p></div>');
         node('access').onchange=()=>models(state.card,node('model').value,node('review-choice').value);
         node('model').onchange=()=>reviewChoices(state.card,node('review-choice').value);
-        node('review-choice').onchange=modeLabel;node('target').onchange=modeLabel;
-        node('send').textContent='Проверить задание';
+        node('review-choice').onchange=modeLabel;
+        node('target').onchange=()=>{
+            accessOptions(state.card,'read');
+            models(state.card,node('model').value,node('review-choice').value);
+        };
+        node('send').insertAdjacentHTML('beforebegin','<button id="templates" class="ghost">Шаблоны</button>');
+        node('templates').onclick=templates;
+        node('input').addEventListener('focus',()=>{node('settings').open=false});
         document.body.insertAdjacentHTML('beforeend','<dialog id="phone-modal"></dialog>');
         window.phoneBack=()=>{
             if(node('phone-modal').open){node('phone-modal').close();return true}
@@ -208,16 +217,53 @@ window.UbuntuPhone = (() => {
         node('dev-actions').hidden=true;
         node('settings').open=false;
         node('input').value=drafts.get(id)||'';grow();
-        node('input').hidden=true;node('settings').hidden=true;
+        node('input').hidden=node('templates').hidden=node('job-options').hidden=true;
         node('report').hidden=true;node('card-progress').hidden=true;
         node('send').disabled=true;node('access').value='read';
         node('card-stage').textContent='';node('card-agent').textContent='';node('card-meta').textContent='';
     }
+    function templates(){
+        const id=state.cardID,input=node('input');
+        const start=input.selectionStart,end=input.selectionEnd;
+        modal('Шаблоны','<p class="note">Фраза попадёт в черновик. Отправки не будет.</p><div id="phrases"></div>');
+        for(const [name,text] of [
+            ['Проверить результат','Сверь результат с заданием. Что проверено и что осталось?'],
+            ['Объяснить проще','Объясни результат простыми словами по-русски. Приведи пример.'],
+            ['Следующий шаг','Предложи следующий шаг и объясни, зачем он нужен.']
+        ]){
+            const b=document.createElement('button');
+            b.className='wide ghost route';b.textContent=name;
+            b.onclick=()=>{
+                if(state.cardID!==id||!state.card?.canStart||input.readOnly)return;
+                const spaceBefore=/\S$/.test(input.value.slice(0,start)),spaceAfter=/^\S/.test(input.value.slice(end));
+                input.setRangeText((spaceBefore?' ':'')+text+(spaceAfter?' ':''),start,end,'end');
+                input.dispatchEvent(new Event('input',{bubbles:true}));
+                node('phone-modal').close();input.focus();
+            };
+            node('phrases').append(b);
+        }
+    }
+    function accessOptions(c,selected){
+        const access=node('access');
+        access.options.length=2;
+        if(c.continueFrom?.project===node('target').value)
+            access.add(new Option('Продолжить правки','continue'));
+        access.value=selected;
+        if(!access.value)access.value='read';
+    }
+    function engineerName(id){
+        const match=/^gpt-([\d.]+)-([a-z]+)$/.exec(id);
+        return match?'GPT-'+match[1]+' '+match[2][0].toUpperCase()+match[2].slice(1):id;
+    }
+    function reviewName(id){
+        const match=/^claude-([a-z]+)-(\d+)-(\d+)$/.exec(id);
+        return match?match[1][0].toUpperCase()+match[1].slice(1)+' '+match[2]+'.'+match[3]:id;
+    }
     function models(c,selected=c.model,qa=c.reviewer||'') {
-        const writing=node('access').value==='write';
+        const writing=node('access').value!=='read';
         const options=[...new Set([...Object.keys(c.models),...(c.catalog?.engineers||[])])].filter(m=>!writing||m!=='gpt-6-luna');
         if(!selected||(writing&&selected==='gpt-6-luna'))selected=writing?'gpt-6.1-terra':'gpt-6-luna';
-        node('model').replaceChildren(...options.map(m=>new Option(m,m)));
+        node('model').replaceChildren(...options.map(m=>new Option(engineerName(m),m)));
         if(!options.includes(selected))node('model').add(new Option(selected+' · недоступна',selected));
         node('model').value=selected;
         reviewChoices(c,qa);
@@ -227,7 +273,7 @@ window.UbuntuPhone = (() => {
         const choices=c.catalog?.engineers.includes(model)?c.catalog.reviewers:[];
         const automatic=c.models[model];
         const picker=node('review-choice');
-        picker.replaceChildren(new Option(automatic?'Авто · '+automatic:'Выберите Claude',''),...choices.map(id=>new Option(id,id)));
+        picker.replaceChildren(new Option(automatic?'Авто · '+reviewName(automatic):'Выберите Claude',''),...choices.map(id=>new Option(reviewName(id),id)));
         if(selected&&!choices.includes(selected))picker.add(new Option(selected+' · недоступна',selected));
         picker.value=selected;
         node('review-field').hidden=!choices.length&&!selected;
@@ -235,41 +281,65 @@ window.UbuntuPhone = (() => {
     }
     function modeLabel(){
         const model=node('model').value,qa=node('review-choice').value,c=state.card;
-        const access=node('access').selectedOptions[0].textContent;
+        if(!c||state.cardID!==c.id)return;
+        const access=node('access').value;
         const target=node('target').value;
         const valid=qa?c.catalog?.engineers.includes(model)&&c.catalog.reviewers.includes(qa):c.models[model];
-        node('mode-label').textContent=['OpenCode',access,target||'Выберите проект',model].filter(Boolean).join(' · ');
+        node('mode-label').textContent='Модели · '+engineerName(model)+' → '+reviewName(qa||c.models[model]||'Выберите Claude')+(valid?'':' · проверьте выбор');
+        const basis=access==='continue'?'От '+c.continueFrom?.commit.slice(0,10)+' · ':'';
+        node('job-cost').textContent=basis+(access==='read'?'Только чтение':'Ветка на GitHub без слияния')+' · возможна оплата API';
         node('reviewer').textContent='Проверка · '+(qa||c.models[model]||'выберите модель');
         node('reviewer').hidden=!node('review-field').hidden;
-        node('send').disabled=!target||!valid||!c.canStart||previewing;
+        node('send').disabled=!target||!valid||!c.canStart||previewing||node('input').readOnly;
     }
-    function report(p){
-        const host=node('report'),stamp=JSON.stringify(p);
+    function report(p,earlier=[]){
+        const host=node('report'),stamp=JSON.stringify([p,earlier]);
         if(lastProof===stamp)return;
         lastProof=stamp;host.hidden=!p;
         if(!p){host.replaceChildren();return}
         const opened=new Set([...host.querySelectorAll('details[open]')].map(e=>e.dataset.id));
         const roles=p.sessions||[];
-        host.replaceChildren();
+        host.replaceChildren();host.classList.toggle('in-chat',!!p.inChat);
         const text=(tag,value,cls='')=>{
             const e=document.createElement(tag);e.className=cls;e.textContent=value;host.append(e);
         };
-        text('strong',p.live?'Выполнение на Ubuntu':'Результат OpenCode');
-        text('p',[p.project,p.model,p.qa].filter(Boolean).join(' · '),'note');
-        if(p.id)text('p','Задание · '+p.id,'job-id');
-        if(p.verdict)text('b',({ACCEPT:'Правки приняты',BLOCK:'Правки отклонены',REPAIR:'Требуется доработка'})[p.verdict]+' · '+p.verdict);
-        if(p.branch)text('p',p.branch,'job-id');
+        if(!p.inChat){
+            text('strong',p.live?'Ход работы':p.reason?'Работа остановилась':'Отчёты команды');
+            if(p.verdict)text('p',({ACCEPT:'Проверяющий принял правки',BLOCK:'Правки отклонены',REPAIR:'Требуется доработка'})[p.verdict]||'Нет вердикта');
+        }
         if(p.error||p.reason)text('p',p.error||p.reason,'issue');
-        if(roles.length)text('p','Роли · завершено '+roles.filter(r=>r.state==='completed').length+' из '+roles.length,'note');
+        const info=document.createElement('details'),caption=document.createElement('summary');
+        info.dataset.id='details';info.open=opened.has(info.dataset.id);
+        caption.textContent='Подробности и полные отчёты';
+        const meta=document.createElement('div');
+        meta.className='job-id';
+        meta.textContent=[p.project,p.model,p.qa,p.id,p.branch,p.commit,p.verdict].filter(Boolean).join('\n');
+        info.append(caption,meta);
         function role(id,name,state,model,report){
+            if(!p.inChat){
+                const part=(!state||state==='completed')&&report?.trim();
+                const first=part?part.split(/\n\s*\n/)[0].replace(/\s+/g,' '):stages[state]||'Нет отчёта';
+                text('p',(names[name]||name)+' · '+(first.length>170?first.slice(0,167)+'…':first));
+            }
             const item=document.createElement('details');item.dataset.id=id;item.open=opened.has(id);
             const summary=document.createElement('summary');summary.textContent=[names[name]||name,stages[state]||state].filter(Boolean).join(' · ');
             item.append(summary);
             const body=document.createElement('div');body.textContent=[model,report].filter(Boolean).join('\n\n');
-            item.append(body);host.append(item);
+            item.append(body);info.append(item);
         }
         roles.forEach(r=>role(r.id,r.role,r.state,r.model,r.report));
         Object.entries(p.reports||{}).forEach(([name,body])=>role(name,name,'','',body));
+        if(earlier.length){
+            const history=document.createElement('details'),head=document.createElement('summary');
+            history.dataset.id='history';history.open=opened.has('history');
+            head.textContent='Предыдущие задания без результата';history.append(head);
+            for(const r of earlier){
+                const line=document.createElement('p');line.textContent=(names[r.role]||r.role)+' · '+r.text;
+                history.append(line);
+            }
+            info.append(history);
+        }
+        host.append(info);
     }
     function card(c,previous){
         node('dev-actions').hidden=!c.development;
@@ -279,30 +349,33 @@ window.UbuntuPhone = (() => {
         if(c.development&&agent.lastChild?.nodeType===Node.TEXT_NODE){
             agent.lastChild.textContent=c.agent?.toLowerCase()==='opencode'?'OpenCode':c.agent||'Ubuntu';
         }
-        node('card-meta').textContent=[c.development?c.area:'',c.status||'Ubuntu'].filter(Boolean).join(' · ');
+        node('card-meta').hidden=!!c.proof||!!c.running;
+        node('card-meta').textContent=c.status||'Ubuntu';
         node('stop').hidden=true;
-        node('input').hidden=node('send').hidden=node('settings').hidden=!c.canStart;
-        node('send').textContent='Проверить задание';
-        const signature=JSON.stringify([c.id,c.models,c.catalog,c.projects,c.canStart]);
+        node('input').hidden=node('send').hidden=node('job-options').hidden=node('templates').hidden=!c.canStart;
+        node('send').textContent='Проверить перед запуском';
+        const signature=JSON.stringify([c.id,c.models,c.catalog,c.projects,c.canStart,c.continueFrom,c.after]);
         if(lastOptions!==signature){
             const same=Boolean(lastOptions);
             const project=same?node('target').value:c.defaultProject;
             lastOptions=signature;
             node('target').replaceChildren(new Option('Выберите проект',''),...c.projects.map(p=>new Option(p,p)));
             if(c.projects.includes(project))node('target').value=project;
-            if(!node('target').value&&c.canStart)node('settings').open=true;
+            const keep=same&&c.canStart&&previous?.canStart&&previous?.continueFrom?.job===c.continueFrom?.job;
+            accessOptions(c,keep?node('access').value:'read');
             if(same)models(c,node('model').value,node('review-choice').value);else models(c);
+            if(c.canStart)grow();
         }
         if(!c.canStart&&!c.running){node('card-progress').hidden=false;node('card-progress').textContent='На Ubuntu идёт работа с карточкой.'}
         if(c.hasDraft&&!c.running){node('card-progress').hidden=false;node('card-progress').textContent='Есть черновик на Ubuntu. Закончите его на компьютере.'}
         const bottom=state.atBottom;
-        report(c.proof);
+        report(c.proof,c.earlierNotes);
         if(bottom||!previous)list.scrollTop=list.scrollHeight;
     }
     function developmentMenu(direct=false){
         if(!state.card?.development||state.card.id!==state.cardID)return;
         const c=state.card,id=state.cardID,project=node('target').value||c.defaultProject;
-        const after=node('access').value==='write'?c.after||'':'';
+        const after=node('access').value==='continue'?c.continueFrom.job:node('access').value==='write'?c.after||'':'';
         const dialog=node('phone-modal');
         const el=(tag,text='',cls='')=>{
             const x=document.createElement(tag);x.textContent=text;x.className=cls;return x;
@@ -462,16 +535,29 @@ window.UbuntuPhone = (() => {
     }
     async function preview() {
         const id=state.cardID,text=node('input').value.trim();
-        if(!id||previewing||!state.card?.canStart)return;
+        if(!id||previewing||!state.card?.canStart||node('send').disabled)return;
         if(!text){showIssue('Введите поручение.');return}
+        const options=()=>JSON.stringify([node('target').value,node('access').value,node('model').value,
+            node('review-choice').value,state.card?.continueFrom?.job,state.card?.after,sourceScopes.get(id)]);
+        const selected=options(),access=node('access').value,prior=access==='continue'?state.card.continueFrom:null;
+        const valid=()=>state.cardID===id&&state.card?.canStart&&node('input').value.trim()===text&&options()===selected;
         showIssue('');previewing=true;node('send').disabled=true;
         try {
-            const p=await request('/cards/'+id+'/preview',{method:'POST',body:{text,write:node('access').value==='write',
+            if(access==='continue'){
+                if(!prior||prior.project!==node('target').value)throw new Error('Снова выберите исходную правку.');
+                const check=await request('/cards/'+id+'/development',{method:'POST',body:{op:'continue',...prior}});
+                if(!valid())return;
+                if(!check.write||check.commit!==prior.commit)throw new Error('Продолжение от этой версии недоступно. Проверьте историю заданий на Ubuntu.');
+            }
+            const p=await request('/cards/'+id+'/preview',{method:'POST',body:{text,write:access!=='read',continueFrom:prior,
                 model:node('model').value,reviewer:node('review-choice').value,project:node('target').value,source:sourceScopes.get(id)}});
-            if(state.cardID!==id||node('input').value.trim()!==text)return;
+            if(!valid())return;
+            if(p.project!==node('target').value||!!p.repo!==(access!=='read')||
+                (prior&&(p.continueFrom?.job!==prior.job||p.base!==prior.commit)))
+                throw new Error('Основа правок не подтверждена. Обновите карточку.');
             const cap=p.limits?.maxCalls;
             const canLimit=Number.isInteger(cap)&&cap>0;
-            modal('Проверка задания','<p>'+escaped(p.project)+' · '+(p.repo?'Правки':'Только чтение')+'</p>'+
+            modal('Проверка задания','<p>'+escaped(p.project)+' · '+(prior?'Продолжение от '+escaped(prior.commit.slice(0,10)):p.repo?'Правки':'Только чтение')+'</p>'+
                 '<p class="note">'+escaped(p.model)+' · проверка '+escaped(p.qa)+'</p><pre>'+escaped(p.task)+'</pre>'+
                 '<p class="note">'+new TextEncoder().encode(p.task).length+' из '+(Number(p.limits?.taskBytes)||6000)+' байт</p>'+
                 (canLimit?'<label>Максимум вызовов Anthropic <input id="max-calls" type="text" inputmode="numeric" placeholder="1–'+cap+'"></label><p class="note">Оставьте пустым для обычных лимитов. Введённый предел включает служебные вызовы и может остановить ревью.</p>':'')+
@@ -483,7 +569,7 @@ window.UbuntuPhone = (() => {
                     if(raw!==''&&(!/^[1-9][0-9]*$/.test(raw)||Number(raw)>cap))
                         throw new Error('Введите целое число от 1 до '+cap+' или оставьте поле пустым.');
                     if(!node('paid').checked || (p.repo&&!node('publish').checked))throw new Error('Подтвердите условия запуска.');
-                    if(state.cardID!==id||!state.card?.canStart)throw new Error('Состояние изменилось. Обновите задачу.');
+                    if(!valid())throw new Error('Состояние изменилось. Обновите задачу.');
                     dlg.close();node('send').disabled=true;node('input').readOnly=true;
                     try{
                         const response=await request('/cards/'+id+'/start',{method:'POST',body:{paid:true,token:p.token,

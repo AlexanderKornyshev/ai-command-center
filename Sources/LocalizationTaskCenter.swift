@@ -1,5 +1,7 @@
 // Russian keys are the source strings. Keep the existing indexed translation tables stable.
 let taskCenterEnglish: [String:String] = [
+    "Продолжить правки в этом чате": "Continue editing in this chat",
+    "Правки сохранены отдельно. Можно продолжить в этом чате. Перед слиянием проверьте файлы и тесты.": "Changes saved separately. Continue here, and check files and tests before merging.",
     "1. Выберите проект слева и создайте задачу (⌘ N).": "1. Pick a project on the left and create a task (⌘ N).",
     "2. Над меню «Другие режимы» укажите цель. В одной карточке можно менять режимы.": "2. Choose a goal above Other modes. Switch modes within the same card.",
     "3. Напишите поручение. В чате нажмите ⌘ Return. В OpenCode проверьте задание и подтвердите запуск.": "3. Enter a request. In chat, press ⌘ Return. In OpenCode, preview and confirm the job.",

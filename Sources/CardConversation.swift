@@ -10,6 +10,7 @@ extension Activity {
 
     func markdownSection(area: Area?,profile: UserProfile,projectFolder: String? = nil) -> MarkdownSection {
         let timestamp = date.formatted(date:.abbreviated,time:.shortened)
+        let displayed = ubuntuReceipt?.chatText(text) ?? text
         if label == "Поручение" {
             return MarkdownSection(title:L("Ты"),details:timestamp,body:text,files:attachedFiles ?? [],
                                    bubble:TranscriptBubble(speaker:.user,image:profile.photo,initials:L("Я")))
@@ -21,11 +22,11 @@ extension Activity {
                            speedApplied == false ? L("Скорость не включена") : nil,
                            timestamp].compactMap { $0 }.joined(separator:" · ")
             let portrait = (authorPortrait ?? area?.photo).flatMap { Portrait.image(for:$0) }
-            return MarkdownSection(title:title,details:details,body:text,color:Color.agentName,
+            return MarkdownSection(title:title,details:details,body:displayed,color:Color.agentName,
                                    bubble:TranscriptBubble(speaker:.agent,image:portrait,initials:String((person ?? label).prefix(1)).uppercased()),
                                    question:role == "Вопрос",projectFolder:projectFolder)
         }
-        return MarkdownSection(title:L(label),details:timestamp,body:text,color:label.hasPrefix("Ошибка ") ? .orange : .muted,
+        return MarkdownSection(title:L(label),details:timestamp,body:displayed,color:label.hasPrefix("Ошибка ") ? .orange : .muted,
                                bubble:TranscriptBubble(speaker:.wms,initials:"·"))
     }
 }
@@ -55,8 +56,15 @@ struct CardConversation: View {
                     if ticket != nil || !card.detail.isEmpty || !messages.isEmpty {
                         ReadableMarkdown(sections:conversation(ticket:ticket,messages:messages))
                             .frame(maxWidth:.infinity,alignment:.leading)
-                    } else {
+                    } else if card.ubuntuJob == nil {
                         Text(emptyMessage ?? L("Напиши первое поручение для этой задачи.")).foregroundStyle(Color.muted)
+                    }
+                    if let job = card.ubuntuJob {
+                        if let prompt = job.originalMessage { Text(verbatim:prompt).textSelection(.enabled) }
+                        Text("OpenCode · " + job.title).font(.headline).foregroundStyle(Color.pine)
+                        let steps = job.chatSteps
+                        Text(verbatim:steps.isEmpty ? "Ждём сведения от исполнителей." : steps.joined(separator:"\n\n"))
+                            .textSelection(.enabled)
                     }
                     if let runActivity { runActivity }
                     Color.clear.frame(height:1).id("conversation-bottom").accessibilityHidden(true)

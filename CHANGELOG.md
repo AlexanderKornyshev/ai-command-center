@@ -1,5 +1,21 @@
 # Changelog
 
+## Android Ubuntu 0.8.6 (build 32) · 2026-12-13
+
+- Keep project, access, cost and both OpenCode models visible on the phone. Insert templates into the draft and read historical explanations separately from the current result.
+- Continue an eligible, accepted change in its chat through Job Manager. The selected commit, publication and spending still require confirmation.
+
+## 0.7.33 (build 56) · 2026-12-13
+
+- Group OpenCode models and task ordering in a disclosure. Keep access, project, selected models and publication visible. Insert templates into the draft without submitting.
+- Ask for short Russian reports in desktop and phone previews while preserving the required review format. Ubuntu can show local explanations of older reports with the original text.
+
+## 0.7.32 (build 55) · 2026-12-13
+
+- Show OpenCode progress and role reports directly in the Ubuntu and Mac conversation, retaining technical details and original reports. Keep review status separate from GitHub actions.
+- Make the action to propose a change on GitHub optional and explicit. Continue an accepted change in the same desktop conversation without opening a pull request.
+- Android Ubuntu 0.8.5 (build 31) shows active roles and concise results from Ubuntu, with full reports and technical identifiers in a disclosure.
+
 ## Mac 0.7.31 (54)
 
 - Add a Mac acceptance checklist for read-only defaults, export, task search and restoring a disposable card.
