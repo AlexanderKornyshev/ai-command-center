@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.7.32",
+    "build": "55",
+    "publishedOn": "2026-12-13",
+    "changes": [
+      "Read OpenCode progress and role reports directly in the conversation. GitHub proposals are optional and separate from continuing work."
+    ]
+  },
+  {
     "version": "0.7.31",
     "build": "54",
     "publishedOn": "2026-12-12",

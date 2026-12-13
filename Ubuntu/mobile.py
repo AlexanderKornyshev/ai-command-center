@@ -88,16 +88,45 @@ def summary(d,k,c):
                 preview=(status if running else preview or status)[:165],started=iso(start) if running else "",
                 approvals=0,starred=bool(c.get("star")),liveRoles=len(rows),doneRoles=sum(s["state"]=="completed" for s in rows))
 
+def phone_write_summary(proof):
+    """Render saved writes on the phone without changing the saved chat or the next prompt."""
+    verdict=proof["verdict"]
+    lines=[oc.VERDICTS[verdict]+". Правки сохранены отдельно."]
+    labels={"chief-reviewer":"Ведущий","project-scout":"Анализ проекта","code-builder":"Разработчик",
+            "independent-qa":"Независимая проверка","research-analyst":"Исследование",
+            "fact-checker":"Проверка фактов","release-auditor":"Проверка выпуска"}
+    rows=[r for r in proof.get("sessions",[]) if r.get("state")=="completed" and r.get("report")]
+    covered={r["role"] for r in rows}
+    rows.extend(dict(role=role,report=text) for role,text in proof.get("reports",{}).items() if role not in covered)
+    for r in rows:
+        report=r["report"].strip()
+        if not report:continue
+        if r["role"]=="independent-qa" and r.get("id") and r["id"]==proof.get("reviewer"):
+            if verdict=="ACCEPT" and re.fullmatch(r"ACCEPT\s+Diff matches the request\.(?:\s+Diff lines: [\d ,–-]+)?",report):
+                report="Изменения соответствуют заданию."
+            else:report=report.removeprefix(verdict+"\n").strip() or report
+        first=" ".join(report.split("\n\n",1)[0].split())
+        lines.append(labels.get(r["role"],r["role"])+" · "+first[:200]+("…" if len(first)>200 or "\n\n" in report else ""))
+    return "\n\n".join(lines)
+
 def detail(d,k,c):
     data=summary(d,k,c)
     messages=[]
     def add(author,text,kind,at=None):
         messages.append(dict(author=author,text=text,kind=kind,time=iso(at),files=[],details="",photo="",question=False))
     if c.get("mac"):add("С Mac",c["mac"],"agent")
+    latest=progress(c)
     for turn in [*c.get("turns",[]),c]:
         if turn.get("text"):add("Вы",turn["text"],"user")
         for event in turn["events"]:
-            if event.get("answer"):add(event.get("engine","Ответ"),event["answer"],"agent",event.get("at"))
+            if not event.get("answer"):continue
+            answer=event["answer"]
+            proof=event.get("ocProof") or {}
+            if proof.get("commit") and proof.get("verdict") in oc.VERDICTS:
+                answer=phone_write_summary(proof)
+                if latest and latest.get("id")==proof.get("id") and latest.get("commit")==proof["commit"]:
+                    latest["inChat"]=True
+            add(event.get("engine","Ответ"),answer,"agent",event.get("at"))
     if c.get("oc"):add("Вы",c["oc"]["request"]["raw"],"user")
     # Keep the most recent complete messages inside the Android bridge size limit.
     budget=200000
@@ -113,7 +142,7 @@ def detail(d,k,c):
     data.update(workPlan=c.get("workPlan"),after=c.get("originJob",""),development=True,
                 revisions=dev.revisions(c))
     data.update(messages=chosen[::-1],queued=[],approvals=[],mode="OpenCode",model=c.get("ocModel",""),
-                engine="Ubuntu",access="",proof=progress(c),status=c["status"],canStart=not draft and k not in d.protected(),
+                engine="Ubuntu",access="",proof=latest,status=c["status"],canStart=not draft and k not in d.protected(),
                 defaultProject=c.get("ocProject") or d.settings["projects"].get(c["project"],""),
                 limits=d.oc.limits,projects=oc.projects(),models=d.oc.models,catalog=d.oc.catalog,reviewer=c.get("ocReviewer",""),specialists=d.oc.specialists,hasDraft=draft)
     return data

@@ -28,6 +28,14 @@ import AppKit
         card.selectLocalGoal(document:false)
         precondition(card.team == .automatic && !card.allowsFileEdits(in:area))
         let accepted = try receipt(2)
+        var story = accepted
+        story.sessions = [UbuntuSession(id:"one",role:"code-builder",model:"fixture",state:"completed",report:"Обновил памятку."),
+                          UbuntuSession(id:String(repeating:"c",count:64),role:"independent-qa",model:"fixture",state:"completed",report:"ACCEPT\nDiff matches the request.\nDiff lines: 1-3")]
+        let displayed = story.chatText("Служебное сообщение")
+        precondition(displayed.contains("Обновил памятку.") && displayed.contains("Изменения соответствуют заданию."))
+        precondition(!displayed.contains("Служебное сообщение") && !displayed.contains("Создать PR"))
+        story.sessions[0].state = "running"
+        precondition(!story.chatSteps.joined().contains("Обновил памятку"))
         let other = try receipt(90,project:"other")
         let readonly = try receipt(25,read:true)
         let jobs = [accepted,accepted,other,readonly,try receipt(4),try receipt(7),try receipt(9)]

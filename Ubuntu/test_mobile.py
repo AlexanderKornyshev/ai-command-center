@@ -37,6 +37,22 @@ class Phone(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_write_shows_reports_in_chat_without_rewriting_receipt(self):
+        proof=dict(id='a'*32,commit='b'*40,reviewer='qa',verdict='ACCEPT',sessions=[
+            dict(role='code-builder',state='completed',report='Обновил памятку.'),
+            dict(role='independent-qa',state='completed',id='qa',report='ACCEPT\nDiff matches the request.\nDiff lines: 1-3')])
+        self.c["events"]=[dict(engine='OpenCode',answer='Создать PR',ocProof=proof)]
+        result=self.request("GET",self.path,{})
+        self.assertTrue(result['proof']['inChat'])
+        chat=result['messages'][-1]['text']
+        self.assertIn('Обновил памятку.',chat)
+        self.assertIn('Изменения соответствуют заданию.',chat)
+        self.assertNotIn('Создать PR',chat)
+        self.assertNotIn('inChat',proof)
+        proof['verdict']='BLOCK'
+        self.assertIn('отклонил',mobile.phone_write_summary(proof))
+        self.assertNotIn('соответствуют заданию',mobile.phone_write_summary(proof))
+
     def test_preview_budget_and_longer_message_are_per_job(self):
         self.d.oc.limits=oc.request_limits(dict(opencode_task_max_bytes=16000,opencode_max_calls=12))
         for cap in (0,True,13,5):

@@ -53,7 +53,7 @@ enum OpenCodeVerdict {
     }
     static func hint(_ code: String) -> String {
         switch code {
-        case "ACCEPT": return L("Нажмите «Создать PR» в разделе изменений. Дождитесь зелёного CI и проверьте результат перед слиянием на GitHub.")
+        case "ACCEPT": return L("Правки сохранены отдельно. Можно продолжить в этом чате. Перед слиянием проверьте файлы и тесты.")
         case "REPAIR": return L("Откройте отчёт независимого проверяющего и поручите исправления. Ветку пока не сливайте.")
         case "BLOCK": return L("Прочитайте причину в отчёте проверяющего. Ветку не сливайте, уточните задачу.")
         default: return L("Откройте отчёты ролей и проверьте, сохранён ли коммит. Не запускайте копию задания.")
@@ -249,6 +249,56 @@ private struct UbuntuModels: Decodable {
             c.unreadResultID = entry.id
             c.lastRunSucceeded = job.proof != nil && (job.proof?.verdict ?? "ACCEPT") == "ACCEPT"
         }
+    }
+}
+
+// Display only. The original receipt, transcript and input to future jobs stay intact.
+extension UbuntuJob {
+    var chatSteps: [String] {
+        let names = ["chief-reviewer":"Ведущий", "project-scout":"Анализ проекта",
+                     "code-builder":"Разработчик", "independent-qa":"Независимая проверка",
+                     "research-analyst":"Исследование", "fact-checker":"Проверка фактов",
+                     "release-auditor":"Проверка выпуска"]
+        func line(_ role: String, _ detail: String) -> String {
+            let first = detail.components(separatedBy:"\n\n").first ?? detail
+            let text = first.split(whereSeparator:\.isWhitespace).joined(separator:" ")
+            return (names[role] ?? role) + " · " + String(text.prefix(215)) + (text.count > 215 || first != detail ? "…" : "")
+        }
+        var steps = sessions.compactMap { s -> String? in
+            if s.state == "completed", var report = s.report?.trim, !report.isEmpty {
+                if s.role == "chief-reviewer", proof?.receipt != nil { return nil }
+                if s.role == "independent-qa", s.id == proof?.reviewer, let verdict = proof?.verdict {
+                    if verdict == "ACCEPT", report.wholeMatch(of:/ACCEPT\s+Diff matches the request\.(?:\s+Diff lines: [\d ,–-]+)?/) != nil {
+                        report = "Изменения соответствуют заданию."
+                    } else if report.hasPrefix(verdict + "\n") {
+                        report = String(report.dropFirst(verdict.count)).trim
+                    }
+                }
+                return line(s.role,report)
+            }
+            if terminal && s.state == "running" { return line(s.role,"Итог не получен") }
+            return line(s.role,s.state == "completed" ? "Работа завершена, отчёт не передан" : Self.states[s.state] ?? "Нет данных")
+        }
+        if let reports = proof?.reports {
+            for role in reports.keys.sorted() where !sessions.contains(where:{ $0.role == role && $0.report != nil }) {
+                if let text = reports[role], !text.trim.isEmpty { steps.append(line(role,text)) }
+            }
+        }
+        return steps
+    }
+
+    func chatText(_ original: String) -> String {
+        let result: String
+        if let proof, let preview, proof.confirmed(preview), let verdict = proof.verdict, preview.write {
+            result = OpenCodeVerdict.title(verdict) + ". " + OpenCodeVerdict.hint(verdict)
+        } else if let proof, proof.receipt != nil {
+            // Older clients saved a technical footer after the read-only answer.
+            let footer = "\n\n" + proof.title + "\nUbuntu · " + (id ?? "") + " · отчёты в истории карточки"
+            result = original.hasSuffix(footer) ? String(original.dropLast(footer.count)) : original
+        } else {
+            result = original
+        }
+        return ([result] + chatSteps).joined(separator:"\n\n")
     }
 }
 
@@ -497,7 +547,8 @@ struct UbuntuCardPanel: View {
     }
     private func pending(_ job: UbuntuJob) -> some View {
         VStack(alignment:.leading,spacing:10) {
-            UbuntuSessions(job:job)
+            DisclosureGroup("Сведения о задании и отчёты") { UbuntuSessions(job:job) }
+            if let error = job.error { Text(error).foregroundStyle(.orange) }
             Text("Состояние обновляется, пока открыт Центр задач. Выполнение продолжается на Ubuntu.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
@@ -559,7 +610,7 @@ struct UbuntuCardPanel: View {
                 resetModel()
             }
             if let job = acceptedStep, let id = job.id, predecessor != id {
-                Button(L("Следующий шаг в этой карточке")) {
+                Button(L("Продолжить правки в этом чате")) {
                     guard let prior = job.preview, id == acceptedStep?.id else { return }
                     project = prior.params.codex_project
                     write = true

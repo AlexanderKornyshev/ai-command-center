@@ -254,22 +254,33 @@ window.UbuntuPhone = (() => {
         const text=(tag,value,cls='')=>{
             const e=document.createElement(tag);e.className=cls;e.textContent=value;host.append(e);
         };
-        text('strong',p.live?'Выполнение на Ubuntu':'Результат OpenCode');
-        text('p',[p.project,p.model,p.qa].filter(Boolean).join(' · '),'note');
-        if(p.id)text('p','Задание · '+p.id,'job-id');
-        if(p.verdict)text('b',({ACCEPT:'Правки приняты',BLOCK:'Правки отклонены',REPAIR:'Требуется доработка'})[p.verdict]+' · '+p.verdict);
-        if(p.branch)text('p',p.branch,'job-id');
+        if(!p.inChat){
+            text('strong',p.live?'Ход работы':p.reason?'Работа остановилась':'Отчёты команды');
+            if(p.verdict)text('p',({ACCEPT:'Проверяющий принял правки',BLOCK:'Правки отклонены',REPAIR:'Требуется доработка'})[p.verdict]||'Нет вердикта');
+        }
         if(p.error||p.reason)text('p',p.error||p.reason,'issue');
-        if(roles.length)text('p','Роли · завершено '+roles.filter(r=>r.state==='completed').length+' из '+roles.length,'note');
+        const info=document.createElement('details'),caption=document.createElement('summary');
+        info.dataset.id='details';info.open=opened.has(info.dataset.id);
+        caption.textContent='Подробности и полные отчёты';
+        const meta=document.createElement('div');
+        meta.className='job-id';
+        meta.textContent=[p.project,p.model,p.qa,p.id,p.branch,p.commit,p.verdict].filter(Boolean).join('\n');
+        info.append(caption,meta);
         function role(id,name,state,model,report){
+            if(!p.inChat){
+                const part=(!state||state==='completed')&&report?.trim();
+                const first=part?part.split(/\n\s*\n/)[0].replace(/\s+/g,' '):stages[state]||'Нет отчёта';
+                text('p',(names[name]||name)+' · '+(first.length>170?first.slice(0,167)+'…':first));
+            }
             const item=document.createElement('details');item.dataset.id=id;item.open=opened.has(id);
             const summary=document.createElement('summary');summary.textContent=[names[name]||name,stages[state]||state].filter(Boolean).join(' · ');
             item.append(summary);
             const body=document.createElement('div');body.textContent=[model,report].filter(Boolean).join('\n\n');
-            item.append(body);host.append(item);
+            item.append(body);info.append(item);
         }
         roles.forEach(r=>role(r.id,r.role,r.state,r.model,r.report));
         Object.entries(p.reports||{}).forEach(([name,body])=>role(name,name,'','',body));
+        host.append(info);
     }
     function card(c,previous){
         node('dev-actions').hidden=!c.development;

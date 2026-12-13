@@ -82,17 +82,18 @@ function devReview(parent,p){
   const state=change?(r.head?'Ветка изменилась. Ревью относится к прежнему коммиту.':'Текущая версия ветки не подтверждена.'):'Версия совпадает с проверенной';
   box.append(row(node('b',change?'amber':'accent',state),btn('Обновить',()=>load(box),'bare accent')));
   const url='https://github.com/'+r.repo;
-  const prLink=pr=>btn('PR #'+pr.number+' · '+({open:'открыт',merged:'слит',closed:'закрыт'}[pr.state]||pr.state)+' ↗',
+  const prLink=pr=>btn('Запрос на слияние №'+pr.number+' · '+({open:'открыт',merged:'слит',closed:'закрыт'}[pr.state]||pr.state)+' ↗',
    ()=>post('web',{url:url+'/pull/'+pr.number}),'bare accent');
-  let link=r.pr?prLink(r.pr):node('small','muted','PR ещё нет');
+  let link=r.pr?prLink(r.pr):node('small','muted','Запроса на слияние нет');
   if(!r.pr&&!change&&r.head&&p.verdict!=='BLOCK'){
    const slot=node('span');
-   link=btn('Создать PR',()=>devSend('pull',{job:p.id},slot,(x,where)=>{
-    where.append(prLink(x.pr));notice(x.pr.existed?'PR уже был открыт.':'PR создан. Слияние выполняете вы на GitHub.')
-   }),'primary');
-   slot.append(link);link=slot
+   link=btn('Предложить изменения на GitHub',()=>devSend('pull',{job:p.id},slot,(x,where)=>{
+    where.append(prLink(x.pr));notice(x.pr.existed?'Запрос уже был открыт.':'Запрос на слияние создан. Основная версия не изменилась.')
+   }),'bare accent');
+   slot.append(node('small','muted','По желанию можно открыть запрос на слияние (PR). Это не изменит основную версию.'),link);
+   link=slot
   }
-  box.append(row(link,node('small','','Коммит '+r.sha.slice(0,10)+' · '+verdictText(p.verdict))));
+  box.append(node('small','','Коммит '+r.sha.slice(0,10)+' · '+verdictText(p.verdict)));
   const ci=r.ci;
   const panel=node('div','devCI');
   panel.append(row(node('b',ci.state==='failure'?'amber':'','CI · '+ciNames[ci.state]),btn('GitHub ↗',()=>post('web',{url:url+'/commit/'+r.sha+'/checks'}),'bare accent')));
@@ -108,8 +109,9 @@ function devReview(parent,p){
   box.append(panel,node('small','',r.truncated?'Показаны первые 100 файлов':'Изменённых файлов · '+r.files.length));
   if(devCanEdit())box.append(node('small','muted','Нажмите номер строки, чтобы добавить замечание.'));
   for(const file of r.files)devFold(box,file.path+'  +'+file.added+'  −'+file.deleted,v=>devDiff(v,file,r.sha))
+  box.append(link)
  });
- devFold(parent,'Файлы, изменения и проверки',load)
+ devFold(parent,'Файлы, проверки и GitHub',load)
 }
 function devImages(parent,p){
  devFold(parent,'Снимки CI · '+p.project+' · '+p.commit.slice(0,10),box=>{
