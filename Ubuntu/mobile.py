@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import opencode_jobs as oc
 import development as dev
+import notify
 from local import DEFAULTS, DEV
 
 PORT=47861
@@ -51,6 +52,27 @@ def progress(c):
     if c.get("ocFailures") and c.get("status")==c["ocFailures"][-1].get("reason"):
         return dict(c["ocFailures"][-1],live=False)
     return next((dict(e["ocProof"],live=False) for e in reversed(c["events"]) if e.get("ocProof")),None)
+
+def phone_alert(c):
+    """Fingerprint a pending action, never a draft, title, prompt, report or credential."""
+    job=c.get("oc") or {}
+    if job.get("state")=="waiting_confirmation":
+        kind="confirm"
+        run=job.get("id") or job.get("since")
+    elif not job and c.get("stage")=="review":
+        status=c.get("status","")
+        last=(c.get("ocFailures") or [{}])[-1]
+        failed=last.get("reason")==status
+        kind="stopped" if failed or notify.stopped(status) else "review"
+        event=(c.get("events") or [{}])[-1]
+        run=(last.get("id") or last.get("key")) if failed else event.get("task") or event.get("at")
+    else:
+        return None
+    # A second run can finish in the same stage between polls. Editing a title
+    # also updates the card date, so don't use that date as the event identity.
+    stamp=hashlib.sha256(str((run,c.get("started"),c.get("elapsed"))).encode()).hexdigest()[:32]
+    return kind+"-"+stamp
+
 
 def summary(d,k,c):
     o=c.get("oc") or {}
@@ -104,6 +126,10 @@ class PhoneAPI:
     def request(self,method,path,body):
         d=self.d
         visible={k:c for k,c in d.cards.items() if not c.get("archive") and c["project"] in d.settings["projects"]}
+        if method=="GET" and path=="/api/alerts":
+            # PhoneAccess authenticates this snapshot on the GTK thread. Return
+            # only actionable IDs and opaque event stamps for client-side deltas.
+            return dict(alerts={k:a for k,c in visible.items() if (a:=phone_alert(c))})
         if method=="GET" and path=="/api/board":
             cards=[summary(d,k,c) for k,c in visible.items()]
             return dict(app=dict(theme=d.settings.get("theme","dark")),cards=sorted(cards,key=lambda x:x["updated"],reverse=True),

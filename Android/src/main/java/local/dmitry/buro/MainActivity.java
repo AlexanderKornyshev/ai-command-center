@@ -39,6 +39,13 @@ public final class MainActivity extends ComponentActivity {
         .callTimeout(15, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
         .build();
+    // Only the Ubuntu flavor includes the notification worker and permission.
+    interface AlertFactory { Alerts create(MainActivity activity); }
+    interface Alerts {
+        void configure(JSONObject message) throws JSONException;
+        void reset();
+    }
+    private Alerts alerts;
     private UbuntuPhone ubuntu;
     private WebView page;
     private WebMessagePort bridge;
@@ -47,7 +54,8 @@ public final class MainActivity extends ComponentActivity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         if ("ubuntu".equals(BuildConfig.FLAVOR)) {
-            ubuntu = new UbuntuPhone(this,(id,result) -> emit("ubuntu",id,"value",result));
+            alerts = ((AlertFactory)getApplication()).create(this);
+            ubuntu = new UbuntuPhone(this, this::phoneReply, alerts::reset);
         }
         var scanner = registerForActivityResult(new ScanContract(), result -> {
             if (result.getContents() != null) {
@@ -108,7 +116,8 @@ public final class MainActivity extends ComponentActivity {
                                 }
                                 scanner.launch(options);
                             } else {
-                                if (ubuntu != null) ubuntu.receive(json);
+                                if (alerts != null && "notifications".equals(json.getString("kind"))) alerts.configure(json);
+                                else if (ubuntu != null) ubuntu.receive(json);
                                 else receive(json);
                             }
                         } catch (JSONException | IllegalArgumentException ignored) {}
@@ -119,6 +128,19 @@ public final class MainActivity extends ComponentActivity {
         });
         setContentView(page);
         page.loadUrl(ORIGIN + "/");
+    }
+
+    void phoneReply(String id, JSONObject result) {
+        emit("ubuntu", id, "value", result);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (alerts != null) {
+            setIntent(intent);
+            // The UI also consumes the intent on the first successful handshake.
+            phoneReply("notification", new JSONObject());
+        }
     }
 
     private WebResourceResponse asset(String path) {
