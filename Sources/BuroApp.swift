@@ -8,6 +8,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowObserver: NSObjectProtocol?
     func applicationDidFinishLaunching(_ notification: Notification) {
         ThemeManager.shared.applyAppearance()
+        #if !BURO_TEST
+        TaskNotifications.shared.configure()
+        #endif
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps:true)
         if !UserDefaults.standard.bool(forKey:"didPresentSplitDesk") {
@@ -60,6 +63,7 @@ struct BuroApp: App {
                         do { try await Task.sleep(for:.seconds(6)) } catch { return }
                     }
                 }
+                .background { TaskStatusObserver(store:store,agents:AppDelegate.agents) }
                 .navigationSubtitle(AppVersion.current?.label ?? "")
                 .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)) { _ in store.flushDrafts() }
                 .buroLanguage(language.language).tint(Color.pine)

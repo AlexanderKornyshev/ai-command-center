@@ -159,6 +159,7 @@ struct Card: Identifiable, Codable, Equatable {
     var ubuntuParent: String?
     var ubuntuProject: String?
     var chatRoute: CardChatRoute?
+    var documentGoal: Bool?
     var pendingWebsiteQuestions: [String:String]?
     var websiteAnswerDrafts: [String:String]?
     var hasCustomTitle: Bool?
@@ -710,6 +711,44 @@ final class Workspace: ObservableObject {
         rebuildCardIndices()
         taskRevision &+= 1
         archiveRevision &+= 1
+    }
+
+    func trashItems() throws -> [Card] {
+        guard !blocked, let database else { throw BuroError(L("Хранилище недоступно.")) }
+        return try database.removedCards()
+    }
+
+    /// Keep the shared tombstone. Only the copy joins the board and no live state is restored.
+    func restoreCopy(_ id: UUID, into destination: UUID) throws -> Card {
+        guard let database, let old = try trashItems().first(where:{ $0.id == id }),
+              let project = board.projects.first(where:{ $0.id == destination }),
+              let area = project.areas.first(where:{ $0.id == old.area }) ?? project.areas.first else {
+            throw BuroError(L("Выберите проект с агентом для восстановления."))
+        }
+        var copy = Card(project:project.id,area:area.id,title:old.title)
+        copy.detail = old.detail
+        copy.activity = old.activity
+        copy.draft = old.draft
+        copy.chatRoute = old.chatRoute
+        copy.websiteAnswerDrafts = old.websiteAnswerDrafts
+        copy.sharedUbuntuAnswer = old.sharedUbuntuAnswer
+        copy.fileEdits = false
+        copy.documents = ((old.documents ?? []) + (old.draftDocuments ?? [])).map { document in
+            var item = document
+            item.ownerCard = item.ownerCard ?? old.id
+            return item
+        }
+        let saved = try database.transaction {
+            try persistDrafts(in:database)
+            try database.recordRestored(old.id,copy:copy.id)
+            return try database.save(copy,position:board.cards.count,replacing:nil)
+        }
+        clearDirtyDrafts()
+        objectWillChange.send()
+        cardIndices[saved.id] = board.cards.count
+        board.cards.append(saved)
+        taskRevision &+= 1
+        return saved
     }
 
     @discardableResult func archiveCard(_ id: UUID, now: Date = Date()) -> Bool {

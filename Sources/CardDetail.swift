@@ -245,6 +245,10 @@ struct CardDetail: View {
                                 HStack { Text(result.heading).font(.headline); Spacer()
                                     Button { voice.read(result.text) } label:{Label(L("Озвучить / стоп"),systemImage:"speaker.wave.2")}.buttonStyle(SoftButton())
                                     Button(L("В базу знаний")){ knowledge = result.text; saveKnowledge = true }.buttonStyle(SoftButton()) }
+                                Button(L("Сохранить версию в Word (.docx)…")) {
+                                    do { try WordExport.save(result.text,title:card.title) }
+                                    catch { store.error = error.localizedDescription }
+                                }
                                 ReadableMarkdown(result.text,projectFolder:project.folder)
                                 Divider()
                             }
@@ -280,7 +284,6 @@ struct CardDetail: View {
             } else if route.website != nil {
                 WebsiteChatComposer(store:store,card:card,route:route,draft:draft)
             } else { localComposer }
-            UbuntuObserver(store: store, card: card)
         }.padding(17).frame(maxWidth:.infinity,maxHeight:.infinity)
         .onChange(of:card.draft) { _,value in draftText = value }
         .onChange(of:tab) { _,_ in
@@ -323,6 +326,11 @@ struct CardDetail: View {
             guard card.ubuntuJob == nil, !agents.scheduled(card.id), !voice.busy,
                   card.stage != .awaitingAnswer else { return }
             store.edit(card.id) { updated in
+                updated.documentGoal = nil
+                if choice == "answerGoal" || choice == "documentGoal" {
+                    updated.selectLocalGoal(document:choice == "documentGoal")
+                    return
+                }
                 if let target = CardChatRoute(rawValue:choice), target != .native {
                     updated.chatRoute = target
                     return
@@ -342,7 +350,23 @@ struct CardDetail: View {
     }
 
     private var routePicker: some View {
-        Picker("Режим",selection:routeSelection) {
+        VStack(alignment:.leading,spacing:4) {
+            HStack(spacing:6) {
+                Button(L("Ответ")) { routeSelection.wrappedValue = "answerGoal" }
+                Button(L("Документ")) { routeSelection.wrappedValue = "documentGoal" }
+                Button(L("Код")) { routeSelection.wrappedValue = CardChatRoute.openCode.rawValue }
+                Button(L("Сайт")) { routeSelection.wrappedValue = CardChatRoute.chatGPT.rawValue }
+            }
+            if card.documentGoal == true && route == .native {
+                Text(L("Новая версия документа появится в разделе «Результат». Сохраните нужный ответ в Word."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            detailedModes
+        }.disabled(agents.scheduled(card.id) || card.ubuntuJob != nil || voice.busy || card.stage == .awaitingAnswer)
+    }
+
+    private var detailedModes: some View {
+        Picker(L("Другие режимы"),selection:routeSelection) {
             Section("Чаты на сайте") {
                 ForEach([CardChatRoute.chatGPT,.claudeWeb],id:\.self) { Text($0.title).tag($0.rawValue) }
             }

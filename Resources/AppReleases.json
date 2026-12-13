@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.7.31",
+    "build": "54",
+    "publishedOn": "2026-12-12",
+    "changes": [
+      "Choose work by goal, export Word documents and import a completed website reply. Restore removed cards as copies.",
+      "Follow background task notifications, search OpenCode history, estimate calls, continue an accepted job or open a reviewed PR."
+    ]
+  },
+  {
     "version": "0.7.30",
     "build": "53",
     "publishedOn": "2026-12-12",

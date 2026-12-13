@@ -48,7 +48,7 @@ private struct DevRevision: Codable, Identifiable {
 
 private struct DevResults: Decodable {
     struct Changed: Decodable { let path, patch: String; let added, deleted: Int }
-    struct Pull: Decodable { let number: Int; let state: String }
+    struct Pull: Decodable { let number: Int; let state: String; let existed: Bool? }
     struct Checks: Decodable {
         struct Item: Decodable { let name, state: String; let notes: [String]? }
         let items: [Item]
@@ -61,6 +61,22 @@ private struct DevResults: Decodable {
     let truncated: Bool?
     let files: [Changed]
     let ci: Checks
+}
+
+private struct CreatedPull: Decodable {
+    let repo: String
+    let pr: DevResults.Pull
+}
+
+enum PullTarget {
+    static func link(_ repo: String, _ number: Int) -> URL? {
+        guard number > 0, repo.range(of:#"^[A-Za-z0-9_-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*$"#,options:.regularExpression) != nil else { return nil }
+        return URL(string:"https://github.com/" + repo + "/pull/" + String(number))
+    }
+    static func allowed(_ verdict: String, commit: String, sha: String, head: String?) -> Bool {
+        ["ACCEPT","REPAIR"].contains(verdict) && commit == sha && sha == head
+            && sha.range(of:#"^[0-9a-f]{40}$"#,options:.regularExpression) != nil
+    }
 }
 
 private struct DevResponse: Decodable {
@@ -102,6 +118,9 @@ struct UbuntuDevelopment: View {
     @ViewState private var pictures: [DevResponse.Screenshot] = []
     @ViewState private var mayWrite: Bool?
     @ViewState private var created = false
+    @ViewState private var published: DevResults.Pull?
+    @ViewState private var confirmPull = false
+    @ViewState private var pullTitle = ""
 
     private var revisions: [DevRevision] {
         let local = card.visibleActivity.reversed().compactMap { entry -> DevRevision? in
@@ -248,7 +267,8 @@ struct UbuntuDevelopment: View {
 
     private func select(_ p:DevRevision) {
         selected = p; result = nil; artifacts = []; pictures = []
-        mayWrite = nil; created = false; issue = ""
+        mayWrite = nil; created = false; issue = ""; published = nil
+        pullTitle = "OpenCode · " + String(p.commit.prefix(12))
     }
     private func newCard(_ p:DevRevision,write:Bool) {
         run {
@@ -274,7 +294,7 @@ struct UbuntuDevelopment: View {
                 }
                 if revisions.isEmpty { Text("Здесь появятся квитанции о проверенных коммитах.").foregroundStyle(.secondary) }
                 ForEach(revisions) { p in
-                    Button("\(p.project) · \(p.commit.prefix(12)) · \(p.verdict)") { select(p) }
+                    Button("\(p.project) · \(p.commit.prefix(12)) · \(OpenCodeVerdict.title(p.verdict))") { select(p) }
                 }
                 if let p = selected {
                     Divider()
@@ -329,13 +349,42 @@ struct UbuntuDevelopment: View {
         }
     }
 
+    private func requestPull(_ p: DevRevision, _ r: DevResults) {
+        let title = pullTitle.trim
+        guard !title.isEmpty, title.count <= 120, r.pr == nil, published == nil, selected?.id == p.id,
+              PullTarget.allowed(p.verdict,commit:p.commit,sha:r.sha,head:r.head) else { return }
+        run {
+            var args = p.params
+            args["title"] = title
+            let data = try await read("pull",args)
+            let response = try JSONDecoder().decode(CreatedPull.self,from:data)
+            guard response.repo == r.repo, selected?.id == p.id,
+                  PullTarget.link(response.repo,response.pr.number) != nil else {
+                throw BuroError(L("Проверьте репозиторий и статус PR на GitHub."))
+            }
+            published = response.pr
+        }
+    }
+
     @ViewBuilder private func changes(_ p:DevRevision,_ r:DevResults) -> some View {
         let labels = ["success":"пройдено","partial":"с пропусками","failure":"есть ошибки",
                       "pending":"идут проверки","unknown":"нет полных данных"]
-        Text("QA \(p.verdict) · CI \(labels[r.ci.state] ?? "нет данных")").font(.headline)
+        Text(OpenCodeVerdict.title(p.verdict) + " · CI " + (labels[r.ci.state] ?? "нет данных")).font(.headline)
+        Text(L("Что дальше") + " · " + OpenCodeVerdict.hint(p.verdict))
         if r.head != r.sha { Text(r.head == nil ? "Текущая версия ветки неизвестна." : "Ветка изменилась после ревью.").foregroundStyle(.orange) }
-        if let pr = r.pr, let url = URL(string:"https://github.com/\(r.repo)/pull/\(pr.number)") {
+        if let pr = published ?? r.pr, let url = PullTarget.link(r.repo,pr.number) {
             Link("PR #\(pr.number) · \(pr.state)",destination:url)
+            if pr.existed == true { Text(L("Этот PR уже существует.")).font(.caption) }
+        } else if PullTarget.allowed(p.verdict,commit:p.commit,sha:r.sha,head:r.head),
+                  PullTarget.link(r.repo,1) != nil {
+            HStack {
+                TextField(L("Название PR"),text:$pullTitle)
+                Button(L("Создать PR")) { confirmPull = true }
+                    .disabled(pullTitle.trim.isEmpty || pullTitle.count > 120 || working)
+            }.alert(L("Опубликовать PR на GitHub?"),isPresented:$confirmPull) {
+                Button(L("Отмена"),role:.cancel) {}
+                Button(L("Создать PR")) { requestPull(p,r) }
+            } message: { Text(r.repo + "\n" + p.commit + "\n" + pullTitle.trim + "\n" + L("Слияния не будет.")) }
         }
         ForEach(r.ci.items.indices,id:\.self) { i in
             Text(r.ci.items[i].name + " · " + r.ci.items[i].state)

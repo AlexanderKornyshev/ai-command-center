@@ -221,6 +221,7 @@ final class WorkspaceDatabase {
             }
             // A removal only changes membership in the desk. Keep task payloads and history.
             try execute("CREATE TABLE IF NOT EXISTS desk_removed (kind TEXT, id TEXT, shared INTEGER NOT NULL, PRIMARY KEY(kind,id))")
+            try execute("CREATE TABLE IF NOT EXISTS desk_restored (source TEXT PRIMARY KEY, copy TEXT NOT NULL)")
         } catch {
             sqlite3_close(connection)
             connection = nil
@@ -253,6 +254,19 @@ final class WorkspaceDatabase {
     func markRemoved(_ id: UUID, project: Bool, shared: Bool) throws {
         try execute("INSERT OR IGNORE INTO desk_removed(kind,id,shared) VALUES(?,?,?)",
                     [.text(project ? "p" : "c"),.text(id.uuidString),.integer(shared ? 1 : 0)])
+    }
+
+    func removedCards() throws -> [Card] {
+        try rows("""
+            SELECT payload, has_activity FROM tasks
+            WHERE NOT (\(Self.visible)) AND id NOT IN (SELECT source FROM desk_restored)
+            ORDER BY rowid DESC
+            """,[],decodeCard)
+    }
+
+    func recordRestored(_ original: UUID, copy: UUID) throws {
+        try execute("INSERT INTO desk_restored(source,copy) VALUES(?,?)",
+                    [.text(original.uuidString),.text(copy.uuidString)])
     }
 
     func sharedRemovals() throws -> Set<String> {

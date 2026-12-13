@@ -210,6 +210,8 @@ def pull_body(proof):
 
 def create_pull(proof,base,title):
     """Open a PR for the reviewed branch, or return the existing one. Never merges."""
+    if proof.get("verdict") not in ("ACCEPT","REPAIR"):
+        raise ValueError("Проверяющий не разрешил публикацию PR.")
     repo,branch=proof["repo"],proof["branch"]
     if not REPO.fullmatch(repo) or not re.fullmatch(r"codex-ops/job-[0-9a-f]{64}",branch):
         raise ValueError("Неверный репозиторий или ветка.")
@@ -219,7 +221,13 @@ def create_pull(proof,base,title):
     match=next((r for r in prs if r["head"]["ref"]==branch),None)
     if match:
         return dict(number=int(match["number"]),state="merged" if match.get("merged_at") else match["state"],existed=True)
-    if head(repo,branch)!=proof["commit"]:
+    sha=proof["commit"]
+    if not SHA.fullmatch(sha) or not SHA.fullmatch(proof["tree"]):
+        raise ValueError("Нет проверенной версии.")
+    data=api(repo,"git/commits/"+sha)
+    if data.get("sha")!=sha or data.get("tree",{}).get("sha")!=proof["tree"]:
+        raise ValueError("Дерево коммита не совпадает с проверенным.")
+    if head(repo,branch)!=sha:
         raise ValueError("Ветка изменилась после проверки. Откройте изменения заново.")
     title=" ".join(str(title or "").split())[:120] or "Правки OpenCode "+proof["id"][:8]
     args=["gh","api","--hostname","github.com","--method","POST","repos/"+repo+"/pulls",

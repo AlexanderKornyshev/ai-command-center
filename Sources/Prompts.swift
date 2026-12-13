@@ -210,7 +210,7 @@ extension Area {
 }
 extension Card {
     func allowsFileEdits(in area: Area?, worker: Engine? = nil) -> Bool {
-        guard area?.canEditProjectFiles == true else { return false }
+        guard documentGoal != true, area?.canEditProjectFiles == true else { return false }
         let mode = team ?? area?.team ?? .single
         let worker = worker ?? (mode == .peerReview ? (reviewWorker ?? area?.reviewWorker ?? .codex) : engine)
         if let access = fileAccessOverrides?[worker.rawValue] { return access != .readOnly }

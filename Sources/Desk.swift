@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 enum Panel: Identifiable {
     case project, area(UUID?), catalogueAgent(UUID), prompts(UUID), remove(UUID), newCard(Stage), mobile, importAgent, coordinator, statistics(UUID?), background
+    case trash, ubuntuJobs, quickStart
     case archive(UUID?), projectSettings(UUID), projectConnections(UUID)
     var id: String { String(describing:self) }
 }
@@ -129,7 +130,7 @@ struct Desk: View {
                 } else {
                     VStack {
                         Button(L("Добавить проект")) { panel = .project }
-                        if !showsSidebar { coordinatorButton; statisticsButton() }
+                        if !showsSidebar { coordinatorButton; statisticsButton(); taskTools }
                     }.frame(maxWidth:.infinity,maxHeight:.infinity)
                 }
             }
@@ -213,6 +214,16 @@ struct Desk: View {
                     reset(card.project)
                     openCard(card)
                 }
+            case .trash:
+                RemovedCards(store:store,open:openRestored)
+            case .quickStart:
+                TaskQuickStart()
+            case .ubuntuJobs:
+                OpenCodeHistory(store:store) { card in
+                    panel = nil
+                    reset(card.project)
+                    openCard(card)
+                }
             case .statistics(let scope):
                 StatisticsView(store:store,project:scope) { card in
                     if card.archivedAt != nil { panel = .archive(card.id) }
@@ -247,6 +258,18 @@ struct Desk: View {
         .alert("AI - Command Center",isPresented:Binding(get:{ store.error != nil || voice.issue != nil },set:{ if !$0 { store.error = nil; voice.issue = nil } })) {
             Button(L("Понятно")){ store.error = nil; voice.issue = nil }
         } message:{ Text(store.error ?? voice.issue ?? "") }
+        .onReceive(TaskNotifications.shared.$openID) { id in
+            guard let id else { return }
+            Task { @MainActor in
+                guard TaskNotifications.shared.openID == id else { return }
+                TaskNotifications.shared.openID = nil
+                if let card = store.workingCard(id) ?? store.archivedCard(id) {
+                    panel = nil
+                    reset(card.project)
+                    openCard(card)
+                }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for:.init("BuroNew"))) { _ in if project != nil && panel == nil { panel = project?.areas.isEmpty == true ? .area(nil) : .newCard(.inbox) } }
         .onReceive(NotificationCenter.default.publisher(for:.init("BuroProject"))) { _ in if panel == nil { panel = .project } }
         .onReceive(NotificationCenter.default.publisher(for:.init("BuroCoordinator"))) { _ in if panel == nil { panel = .coordinator } }
@@ -255,6 +278,11 @@ struct Desk: View {
         Button { panel = .coordinator } label: {
             Label(L("Координатор"),systemImage:"list.bullet.clipboard")
         }.accessibilityIdentifier("open-coordinator")
+    }
+    @ViewBuilder private var taskTools: some View {
+        Button { panel = .ubuntuJobs } label: { Label(L("Задания OpenCode"),systemImage:"list.bullet.rectangle") }
+        Button { panel = .trash } label: { Label(L("Корзина"),systemImage:"trash") }
+        Button { panel = .quickStart } label: { Label(L("Как начать"),systemImage:"questionmark.circle") }
     }
     private var archiveButton: some View {
         Button { panel = .archive(nil) } label: {
@@ -284,7 +312,8 @@ struct Desk: View {
             HStack(spacing:11) { Mark(); Text("AI - Command\nCenter").font(.system(size:width < 180 ? 15 : 18,weight:.semibold)).lineLimit(2).minimumScaleFactor(0.82).lineSpacing(-2).fixedSize(horizontal:false,vertical:true) }.padding(.bottom,16)
             coordinatorButton.foregroundStyle(Color.pine).padding(.bottom,10)
             statisticsButton().foregroundStyle(Color.pine).padding(.bottom,10)
-            archiveButton.foregroundStyle(Color.pine).padding(.bottom,18)
+            archiveButton.foregroundStyle(Color.pine).padding(.bottom,10)
+            taskTools.padding(.bottom,12)
             HStack { Text(L("ПРОЕКТЫ")).font(.system(size:10,weight:.bold)).tracking(1.5); Spacer(); Button { panel = .project } label:{ Image(systemName:"plus") }.help(L("Добавить проект")) }.foregroundStyle(Color.faint).padding(.bottom,10)
             ViewThatFits(in:.vertical) {
                 VStack(spacing:5) {
@@ -509,7 +538,7 @@ struct Desk: View {
                 }.menuStyle(.borderlessButton).fixedSize()
             }
             Menu {
-                if compact { coordinatorButton; archiveButton }
+                if compact { coordinatorButton; archiveButton; taskTools }
                 statisticsButton()
                 statisticsButton(project:p.id)
                 projectSettingsButton(p)

@@ -107,6 +107,15 @@ class Review(unittest.TestCase):
 
 
 class PullRequest(unittest.TestCase):
+    def test_block_tree_mismatch_and_phone_cannot_publish(self):
+        with patch.object(gh,'api',side_effect=[[],dict(sha=SHA,tree=dict(sha='0'*40))]) as api, \
+                patch.object(gh.subprocess,'run') as run,patch.object(oc,'projects',return_value=['sample']):
+            with self.assertRaises(ValueError):gh.create_pull(dict(PROOF,verdict='BLOCK'),'main','T')
+            with self.assertRaises(ValueError):dev.remote(dict(op='pull',project='sample',job=JOB),card={})
+            api.assert_not_called()
+            with self.assertRaisesRegex(ValueError,'Дерево'):gh.create_pull(PROOF,'main','T')
+            run.assert_not_called()
+
     def test_existing_pr_is_returned_without_a_write(self):
         pr=dict(head=dict(ref=PROOF["branch"]),number=7,state='open')
         with patch.object(gh,'api',return_value=[pr]),patch.object(gh.subprocess,'run') as run:
@@ -114,7 +123,7 @@ class PullRequest(unittest.TestCase):
             run.assert_not_called()
 
     def test_moved_branch_or_bad_input_never_posts(self):
-        with patch.object(gh,'api',return_value=[]),patch.object(gh,'head',return_value='f'*40),\
+        with patch.object(gh,'api',side_effect=[[],dict(sha=SHA,tree=dict(sha=TREE))]),patch.object(gh,'head',return_value='f'*40),\
                 patch.object(gh.subprocess,'run') as run:
             with self.assertRaises(ValueError):gh.create_pull(PROOF,'main','T')
             with self.assertRaises(ValueError):gh.create_pull(dict(PROOF,branch='main'),'main','T')
@@ -123,7 +132,7 @@ class PullRequest(unittest.TestCase):
 
     def test_creates_pr_for_reviewed_head_only(self):
         done=Mock(stdout=b'{"number":9}')
-        with patch.object(gh,'api',return_value=[]),patch.object(gh,'head',return_value=SHA),\
+        with patch.object(gh,'api',side_effect=[[],dict(sha=SHA,tree=dict(sha=TREE))]),patch.object(gh,'head',return_value=SHA),\
                 patch.object(gh.subprocess,'run',return_value=done) as run:
             self.assertEqual(gh.create_pull(PROOF,'main','  Новая   памятка '),dict(number=9,state='open',existed=False))
         args=run.call_args.args[0]

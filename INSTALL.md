@@ -4,6 +4,17 @@
 
 ## Mac
 
+For this fork use an Apple Silicon Mac with macOS 15 or later, Command Line Tools and Python 3. From the source directory, run the following commands.
+
+```sh
+bash build.sh
+bash tools/open-lab.command
+```
+
+Build 0.7.31 (54) has its own application identity. Allow notifications in macOS Settings and leave the app open. When the app is inactive, clicking an alert about a review, error or approval opens the card. OpenCode requires the updated Ubuntu client and the configured `ubuntu-cable` SSH profile. Check the project and approvals in the preview.
+
+### Upstream installation
+
 On an Apple Silicon Mac with macOS 15 or later, install Apple Command Line Tools and Python 3. In Terminal, run the commands below. The signing setup creates a local code-signing certificate and asks you to trust it.
 
 ```sh

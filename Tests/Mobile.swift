@@ -298,7 +298,7 @@ import JavaScriptCore
         let link = try value(#"markdown("[Сборка](https://example.com/x) и [файл](/Users/example/project/build.sh)")"#)
         precondition(link.contains(#"<a href="https://example.com/x""#) && !link.contains(#"href="/Users"#))
         let hours = try value("clock(3725)"), minutes = try value("clock(75)")
-        precondition(hours == "1 h 02 min" && minutes == "1 min 15 s")
+        precondition(hours == "1 ч 02 мин" && minutes == "1 мин 15 с")
 
         let board = """
         renderBoard({ app:{ theme:"light", version:"0.7.0" },
@@ -313,11 +313,11 @@ import JavaScriptCore
         """
         let rendered = try value(board)
         precondition(rendered.contains("&lt;Задача&gt;") && !rendered.contains("<Задача>"),"Заголовок задачи не экранирован")
-        precondition(rendered.contains("Awaiting approval") && rendered.contains("Codex · думает") && rendered.contains("/portrait/development"))
+        precondition(rendered.contains("Нужно подтверждение") && rendered.contains("Codex · думает") && rendered.contains("/portrait/development"))
         let theme = try value("document.documentElement.dataset.theme")
         let note = try value(#"document.getElementById("board-note").textContent"#)
         precondition(theme == "light","Телефон повторяет тему Mac")
-        precondition(note.contains("Awaiting a reply: 1"))
+        precondition(note.contains("Ждут ответа · 1"))
 
         let halted = try value("""
         renderBoard({ app:{ theme:"light", version:"0.7.0" },
@@ -336,7 +336,7 @@ import JavaScriptCore
                      started:"2026-11-29T10:00:00Z", paused:false, run:0, worked:0 }] });
         document.getElementById("stages").innerHTML
         """)
-        precondition(halted.contains("Paused 1 min 15 s"),"На паузе телефон показывает замершие показания запуска")
+        precondition(halted.contains("Пауза 1 мин 15 с"),"На паузе телефон показывает замершие показания запуска")
         precondition(halted.contains("В очереди · Запись"),"Телефон объясняет, почему таймер стоит")
         precondition(halted.components(separatedBy:"data-started").count == 2,
                      "Телефон отсчитывает секунды только у работающей задачи")
@@ -347,12 +347,12 @@ import JavaScriptCore
         renderCard(fixture);
         document.getElementById("card-progress").innerHTML
         """)
-        precondition(detail.contains("Paused 1 min 15 s") && !detail.contains("data-started"))
+        precondition(detail.contains("Пауза 1 мин 15 с") && !detail.contains("data-started"))
         let resumed = try value("""
         renderCard({ ...fixture, stage:"В работе", paused:false, started:"2026-11-29T10:00:00Z" });
         document.getElementById("card-progress").innerHTML
         """)
-        precondition(resumed.contains("data-started") && !resumed.contains("Paused"))
+        precondition(resumed.contains("data-started") && !resumed.contains("Пауза"))
         print("PASS · Телефон собирает доску, замирает таймер на паузе и безопасно показывает Markdown агента")
     }
 
