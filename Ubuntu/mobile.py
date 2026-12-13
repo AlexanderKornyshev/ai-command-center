@@ -111,6 +111,14 @@ def phone_write_summary(proof,notes=None):
         lines.append(labels.get(r["role"],r["role"])+" · "+first[:200]+("…" if len(first)>200 or "\n\n" in report else ""))
     return "\n\n".join(lines)
 
+def accepted_step(d,c):
+    """Offer the current accepted edit only. Job Manager owns chain eligibility."""
+    if not getattr(d.oc,"chains",False) or c.get("originJob"):return None
+    p=progress(c)
+    if (not p or p.get("live") or p.get("state")!="completed" or p.get("verdict")!="ACCEPT"
+            or not all(p.get(k) for k in ("project","id","commit","tree","reviewer"))):return None
+    return dict(job=p["id"],project=p["project"],commit=p["commit"],tree=p["tree"])
+
 def detail(d,k,c):
     data=summary(d,k,c)
     messages=[]
@@ -127,6 +135,15 @@ def detail(d,k,c):
         latest["sessions"]=[dict(r,report=display(r["report"])) if r.get("report") else r
                             for r in latest.get("sessions",[])]
         latest["reports"]={k:display(v) for k,v in latest.get("reports",{}).items()}
+        # Older failures are outside the current receipt and its verdict.
+        earlier=[]
+        for failure in reversed(c.get("ocFailures",[])):
+            if failure.get("id")==latest.get("id"):continue
+            for r in failure.get("sessions",[]):
+                note=notes.get((r.get("report") or "").strip())
+                if r.get("state")=="completed" and note:
+                    earlier.append(dict(role=r["role"],text=note))
+        if earlier:data["earlierNotes"]=earlier[:8]
     for turn in [*c.get("turns",[]),c]:
         if turn.get("text"):add("Вы",turn["text"],"user")
         for event in turn["events"]:
@@ -150,7 +167,7 @@ def detail(d,k,c):
         budget-=size
         chosen.append(msg)
     draft=bool(c.get("draft","").strip()) or any(f.get("pending") for f in c.get("materials",[]))
-    data.update(workPlan=c.get("workPlan"),after=c.get("originJob",""),development=True,
+    data.update(workPlan=c.get("workPlan"),after=c.get("originJob",""),continueFrom=accepted_step(d,c),development=True,
                 revisions=dev.revisions(c))
     data.update(messages=chosen[::-1],queued=[],approvals=[],mode="OpenCode",model=c.get("ocModel",""),
                 engine="Ubuntu",access="",proof=latest,status=c["status"],canStart=not draft and k not in d.protected(),
@@ -224,7 +241,11 @@ class PhoneAPI:
                 if not isinstance(s,dict) or body["project"] not in oc.projects():
                     raise ValueError("Выберите проект Ubuntu.")
                 dest=oc.destination(body["project"])
-                if s!=dict(project=body["project"],repo=dest["repo"],base=dest["base"],sha=s["sha"],after=c.get("originJob","")):
+                after=c.get("originJob","")
+                prior=accepted_step(d,c)
+                if prior and s.get("after")==prior["job"] and prior["project"]==body["project"] and s.get("sha")==prior["commit"]:
+                    after=prior["job"]
+                if s!=dict(project=body["project"],repo=dest["repo"],base=dest["base"],sha=s["sha"],after=after):
                     raise ValueError("Версия плана изменилась.")
                 dev.remote_binding(body["project"],True,s["after"],s)
             if text:c["workPlan"]=dict(text=text,scope=s)
@@ -233,17 +254,29 @@ class PhoneAPI:
             return dict(card=detail(d,k,c))
         if action=="preview":
             after=c.get("originJob","") if body["write"] else ""
+            prior=body.get("continueFrom")
+            if prior is not None:
+                if (body["write"] is not True or prior!=accepted_step(d,c) or prior["project"]!=body["project"]):
+                    raise ValueError("Исходная правка изменилась. Снова откройте карточку.")
+                after=prior["job"]
+                dev.receipt(c,after)
             pinned=dev.binding(c,body["project"],body["write"],after)
-            dev.remote_binding(body["project"],body["write"],after,body.get("source"),pinned)
+            source=dev.remote_binding(body["project"],body["write"],after,body.get("source"),pinned)
             text=body["text"].strip()
             if not text or type(body["write"]) is not bool:raise ValueError("Введите поручение и выберите режим.")
             request,prompt=self.compose(dict(c,mode="opencode"),text,[],d.oc.limits["taskBytes"])
             job=oc.envelope(body["project"],prompt,"",body["write"],body["model"],d.oc.models,after,selected=body.get("reviewer",""),catalog=d.oc.catalog,limits=d.oc.limits)
             dest=oc.destination(body["project"]) if body["write"] else None
             qa=job["parameters"].get("opencode_reviewer") or d.oc.models[body["model"]]
-            self.pending=(time.monotonic()+300,(k,oc.stamp(c),request,job,dest,qa,d.oc.specialists),body.get("source"))
+            if prior:
+                # The worker rechecks this exact scope before submission and confirmation.
+                base=dict(project=prior["project"],repo=dest["repo"],base=dest["base"],sha=prior["commit"],after=after)
+                if source is not None and source!=base:raise ValueError("Фрагмент или план относится к другой версии.")
+                source=base
+            self.pending=(time.monotonic()+300,(k,oc.stamp(c),request,job,dest,qa,d.oc.specialists),source,prior)
             return dict(limits=d.oc.limits,token=job["idempotency_key"],task=prompt,model=body["model"],qa=qa,project=body["project"],
-                        repo=dest["repo"] if dest else "",base=("ACCEPT "+after if after else dest["base"]) if dest else "",specialists=d.oc.specialists)
+                        repo=dest["repo"] if dest else "",base=(prior["commit"] if prior else "ACCEPT "+after if after else dest["base"]) if dest else "",
+                        continueFrom=prior,specialists=d.oc.specialists)
         if not self.pending or self.pending[0]<time.monotonic() or body.get("paid") is not True:
             raise ValueError("Откройте предпросмотр и подтвердите возможные расходы.")
         prepared=self.pending[1]
@@ -251,7 +284,9 @@ class PhoneAPI:
             raise ValueError("Предпросмотр устарел.")
         if self.compose(dict(c,mode="opencode"),prepared[2]["raw"],[],d.oc.limits["taskBytes"])[1]!=prepared[3]["parameters"]["codex_task"]:
             raise ValueError("Изменился контекст. Проверьте задание заново.")
-        source=self.pending[2]
+        source,prior=self.pending[2:]
+        if prior and prior!=accepted_step(d,c):
+            raise ValueError("Предыдущая правка изменилась. Откройте предпросмотр заново.")
         self.pending=None
         d.oc.begin(k,prepared,body["token"],body.get("publish"),body.get("jev",False),mobile=True,source=source,max_calls=body.get("maxCalls"))
         return dict(card=detail(d,k,c))

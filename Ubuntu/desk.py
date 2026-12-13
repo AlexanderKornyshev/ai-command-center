@@ -288,6 +288,7 @@ class Desk(Gtk.ApplicationWindow):
         self.oc.limits=limits or oc.request_limits({})
         self.oc.models=routes
         self.oc.specialists=specialists
+        self.oc.chains=chains
         self.send("models",codexModels=models,claudeModels=claude_models(),ocModels=routes,ocCatalog=self.oc.catalog,ocSpecialists=specialists,ocChains=chains,ocLimits=self.oc.limits)
 
     def service_key(self):

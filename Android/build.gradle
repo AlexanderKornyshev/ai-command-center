@@ -27,8 +27,8 @@ android {
         ubuntu {
             dimension "host"
             applicationId "app.aicommandcenter.ubuntu"
-            versionCode 31
-            versionName "0.8.5"
+            versionCode 32
+            versionName "0.8.6"
             manifestPlaceholders = [appLabel:"Центр задач ИИ"]
         }
     }

@@ -247,6 +247,55 @@ class Phone(unittest.TestCase):
             self.assertNotIn("oc",next_card)
             self.d.oc.act.assert_not_called()
 
+    def test_same_chat_requires_current_accepted_source_and_explicit_publication(self):
+        key="acc-write-"+"2"*32
+        dest=dict(repo="owner/repo",base="main",root="/registered")
+        proof=dict(project="dev-mcp",id="1"*32,key=key,repo=dest["repo"],state="completed",reviewer="7"*64,
+                   commit="a"*40,tree="b"*40,branch=oc.branch(key),verdict="ACCEPT")
+        self.c["events"]=[dict(engine="OpenCode",answer="Принято",ocProof=proof)]
+        def step():return self.request("GET",self.path,{})["continueFrom"]
+        self.assertIsNone(step())
+        self.d.oc.chains=True
+        prior=step()
+        write=dict(self.params,write=True,model=oc.WRITE_MODEL,continueFrom=prior)
+        scope=dict(project="dev-mcp",repo=dest["repo"],base="main",sha=proof["commit"],after=proof["id"])
+        def preview(body):return self.request("POST",self.path+"/preview",body)
+        with patch.object(oc,"destination",return_value=dest):
+            for bad in [dict(write,write=False),dict(write,project="other"),
+                        dict(write,continueFrom=dict(prior,tree="f"*40)),
+                        dict(write,source=dict(scope,sha="e"*40))]:
+                with self.assertRaises(ValueError):preview(bad)
+            for verdict in ("BLOCK","REPAIR"):
+                proof["verdict"]=verdict
+                self.assertIsNone(step())
+                with self.assertRaises(ValueError):preview(write)
+            proof["verdict"]="ACCEPT"
+            self.assertEqual(preview(dict(write,continueFrom=None))["base"],"main")
+            p=preview(write)
+            self.assertEqual(p["base"],proof["commit"])
+            self.assertEqual(p["continueFrom"],prior)
+            req=dict(paid=True,token=p["token"],publish=dest["repo"])
+            proof["verdict"]="BLOCK"
+            with self.assertRaises(ValueError):self.request("POST",self.path+"/start",req)
+            proof["verdict"]="ACCEPT"
+            with self.assertRaises(ValueError):self.request("POST",self.path+"/start",dict(req,publish="other"))
+            self.d.oc.act.assert_not_called()
+            req["token"]=preview(write)["token"]
+            self.request("POST",self.path+"/start",req)
+            self.assertEqual(self.c["oc"]["body"]["opencode_after"],proof["id"])
+            self.assertEqual(self.c["oc"]["binding"],scope)
+            self.d.oc.act.assert_called_once_with(self.k,"prepare")
+            self.assertEqual(len(self.d.cards),1)
+
+    def test_older_failure_notes_are_separate_from_current_proof(self):
+        self.d.report_notes={"Earlier":"Не удалось проверить источник."}
+        self.c["ocFailures"]=[dict(id="f"*32,reason="Остановка",sessions=[
+            dict(role="fact-checker",state="completed",report="Earlier")])]
+        self.c["events"]=[dict(engine="OpenCode",answer="Ответ",ocProof=dict(id="e"*32))]
+        view=self.request("GET",self.path,{})
+        self.assertEqual(view["earlierNotes"],[dict(role="fact-checker",text="Не удалось проверить источник.")])
+        self.assertNotIn("Не удалось",str(view["proof"])+str(view["messages"]))
+
     def test_read_only_request_loses_access_on_revocation(self):
         server=object()
         auth="Bearer test"

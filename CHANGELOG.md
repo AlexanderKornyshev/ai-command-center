@@ -1,5 +1,10 @@
 # Changelog
 
+## Android Ubuntu 0.8.6 (build 32) · 2026-12-13
+
+- Keep project, access, cost and both OpenCode models visible on the phone. Insert templates into the draft and read historical explanations separately from the current result.
+- Continue an eligible, accepted change in its chat through Job Manager. The selected commit, publication and spending still require confirmation.
+
 ## 0.7.33 (build 56) · 2026-12-13
 
 - Group OpenCode models and task ordering in a disclosure. Keep access, project, selected models and publication visible. Insert templates into the draft without submitting.
